@@ -45,8 +45,13 @@ DATASET_BBBBBBB|890|bbbbbbbbb.bbbbbb@dummy.com|Other User
 | `MAIL_UPLOADER` | optional: uploader's email, replaces the one from the ticket |
 | `MAIL_UPLOADER_NAME` | optional: uploader's name, replaces the one from the ticket |
 
+The name from the ticket is cleaned up: tags in brackets or parentheses are dropped
+and "Last, First" becomes "First Last" (`Vergauwen, Maarten [JRDBE]` becomes
+`Maarten Vergauwen`). Each dataset's log shows the name and email used
+(`[+] Uploader: ...`).
+
 Give the last two only when the ticket's customer is not the uploader, or the name in
-the ticket is wrong. Leave a field empty to keep the value from the ticket, e.g.
+the ticket is still wrong after the clean-up. Leave a field empty to keep the value from the ticket, e.g.
 `DATASET_CCCCCCC|891||Correct Name`.
 
 ### 3. Run it

@@ -55,7 +55,9 @@ A reply keeps the tags the conversation already has and adds the new ones.
 Nothing is sent unless --send is given; the default is a dry run that prints the message.
 
 Customer lookup: --customer ID prints the email and the name of the customer of
-conversation ID, tab separated, and exits. It only reads the conversation and needs only
+conversation ID, tab separated, and exits. The name is cleaned up: tags in brackets or
+parentheses are dropped and "Last, First" becomes "First Last"
+("Vergauwen, Maarten [JRDBE]" -> "Maarten Vergauwen"). It only reads the conversation and needs only
 TICKET_API_KEY. submit_dataset.sh uses it to get the uploader's email and name.
 
 Examples:
@@ -89,6 +91,7 @@ import argparse
 import html
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -269,8 +272,24 @@ def send_email(settings, to_addr, subject, body, status="active", is_html=False,
     return cid
 
 
+def clean_person_name(name):
+    """Make a display name from an email header readable as "First Last".
+
+    Drops tags in brackets or parentheses (e.g. a department code) and quotes, and
+    turns "Last, First" into "First Last":
+      "Vergauwen, Maarten [JRDBE]" -> "Maarten Vergauwen"
+    """
+    name = re.sub(r"\[[^\]]*\]|\([^)]*\)|<[^>]*>", " ", name or "")
+    name = name.replace('"', " ").strip().strip("'")  # keep apostrophes: O'Brien
+    parts = [p.strip() for p in name.split(",")]
+    if len(parts) == 2 and all(parts):
+        name = f"{parts[1]} {parts[0]}"
+    return " ".join(name.replace(",", " ").split())
+
+
 def conversation_customer(settings, conversation_id):
-    """Return (email, name) of the customer of a conversation. Raises TicketError."""
+    """Return (email, name) of the customer of a conversation; the name is cleaned with
+    clean_person_name. Raises TicketError."""
     cid = int(conversation_id)
     _, raw = _request(settings, "GET", f"/api/conversations/{cid}")
     try:
@@ -281,8 +300,8 @@ def conversation_customer(settings, conversation_id):
     if not isinstance(customer, dict):
         raise TicketError(f"conversation #{cid} has no customer")
     email = (customer.get("email") or "").strip()
-    name = " ".join(p.strip() for p in (customer.get("firstName"), customer.get("lastName"))
-                    if p and p.strip())
+    name = clean_person_name(" ".join(p for p in (customer.get("firstName"),
+                                                  customer.get("lastName")) if p))
     if "@" not in email:
         raise TicketError(f"conversation #{cid}: the customer has no email address")
     if not name:
