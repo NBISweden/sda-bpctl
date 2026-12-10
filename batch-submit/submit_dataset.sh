@@ -6,16 +6,19 @@ set -euo pipefail
 # Usage / Help Function
 # ------------------------------------------------------------------------------
 usage() {
-    echo "Usage: $0 -d DATASET_FOLDER -n MAIL_UPLOADER_NAME -m MAIL_UPLOADER [-c CONVERSATION_ID]"
+    echo "Usage: $0 -d DATASET_FOLDER -c CONVERSATION_ID [-n MAIL_UPLOADER_NAME] [-m MAIL_UPLOADER]"
+    echo "       $0 -d DATASET_FOLDER -n MAIL_UPLOADER_NAME -m MAIL_UPLOADER"
     echo "       $0 -p [-t]"
     echo "  -d  Dataset folder name (Mandatory)"
-    echo "  -n  Mail uploader name (Mandatory)"
-    echo "  -m  Mail uploader email (Mandatory)"
-    echo "  -c  Ticket conversation id (Optional). When given, after validation has passed and"
-    echo "      the dataset is submitted, a reply is sent to that conversation and the tag"
-    echo "      '${VALIDATION_TAG}' is added (uses send_email_through_bptickets.py;"
-    echo "      TICKET_USER_ID must be exported; TICKET_MAILBOX_ID defaults to 2; TICKET_API_KEY is"
-    echo "      read from vault unless exported)."
+    echo "  -c  Ticket conversation id, the number in https://tickets.nbis.se/conversation/<ID>."
+    echo "      The uploader's name and email are read from the customer of that conversation."
+    echo "      After validation has passed and the dataset is submitted, a reply is sent to that"
+    echo "      conversation and the tag '${VALIDATION_TAG}' is added (uses"
+    echo "      send_email_through_bptickets.py; TICKET_USER_ID must be exported; TICKET_MAILBOX_ID"
+    echo "      defaults to 2; TICKET_API_KEY is read from vault unless exported)."
+    echo "  -n  Mail uploader name. With -c: overrides the name from the ticket."
+    echo "  -m  Mail uploader email. With -c: overrides the email from the ticket."
+    echo "      Without -c, both -n and -m are needed and no reply is sent."
     echo "  -p  Only check the prerequisites (tools, vault login, KUBECONFIG, credentials),"
     echo "      create the missing credential files from vault, and exit. Used by batch_submit.sh."
     echo "  -t  With -p: also check the settings needed to reply to tickets."
@@ -61,8 +64,12 @@ while getopts ":d:n:m:c:pth" opt; do
 done
 
 # Validate Mandatory Flags
-if [[ $CHECK_ONLY -eq 0 && ( -z "$DATASET_FOLDER" || -z "$MAIL_UPLOADER_NAME" || -z "$MAIL_UPLOADER" ) ]]; then
-    echo "[-] Error: Missing mandatory arguments." >&2
+if [[ $CHECK_ONLY -eq 0 && -z "$DATASET_FOLDER" ]]; then
+    echo "[-] Error: Missing mandatory argument -d." >&2
+    usage
+fi
+if [[ $CHECK_ONLY -eq 0 && -z "$CONVERSATION_ID" && ( -z "$MAIL_UPLOADER_NAME" || -z "$MAIL_UPLOADER" ) ]]; then
+    echo "[-] Error: give -c CONVERSATION_ID (name and email are read from the ticket), or both -n and -m." >&2
     usage
 fi
 
@@ -212,6 +219,24 @@ if [[ $CHECK_ONLY -eq 1 ]]; then
     echo "[+] All prerequisites are met."
     exit 0
 fi
+
+# Uploader's name and email: from the customer of the conversation, unless given with -n/-m.
+# Read BEFORE anything is submitted.
+if [[ -n "$CONVERSATION_ID" && ( -z "$MAIL_UPLOADER_NAME" || -z "$MAIL_UPLOADER" ) ]]; then
+    echo "[+] Reading the uploader from conversation #${CONVERSATION_ID}..."
+    if ! customer=$(python3 "$SEND_EMAIL_SCRIPT" --customer "$CONVERSATION_ID" < /dev/null); then
+        echo "[-] Error: could not read the uploader from conversation #${CONVERSATION_ID}. Nothing was submitted." >&2
+        exit 1
+    fi
+    IFS=$'\t' read -r ticket_email ticket_name <<< "$customer"
+    if [[ -z "$ticket_email" || -z "$ticket_name" ]]; then
+        echo "[-] Error: conversation #${CONVERSATION_ID} gave no uploader email or name ('${customer}'). Nothing was submitted." >&2
+        exit 1
+    fi
+    MAIL_UPLOADER="${MAIL_UPLOADER:-$ticket_email}"
+    MAIL_UPLOADER_NAME="${MAIL_UPLOADER_NAME:-$ticket_name}"
+fi
+echo "[+] Uploader: ${MAIL_UPLOADER_NAME} <${MAIL_UPLOADER}>"
 
 # Reply to the uploader's conversation: validation passed. Returns the script's exit code.
 html_escape() {

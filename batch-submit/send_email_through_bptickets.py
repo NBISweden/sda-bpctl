@@ -54,6 +54,10 @@ A reply keeps the tags the conversation already has and adds the new ones.
 
 Nothing is sent unless --send is given; the default is a dry run that prints the message.
 
+Customer lookup: --customer ID prints the email and the name of the customer of
+conversation ID, tab separated, and exits. It only reads the conversation and needs only
+TICKET_API_KEY. submit_dataset.sh uses it to get the uploader's email and name.
+
 Examples:
   ./send_email_through_bptickets.py --to a@b.se --subject "Hello" --body-file msg.txt --send
   ./send_email_through_bptickets.py --reply-to 1234 --body-file reply.txt --send
@@ -61,6 +65,7 @@ Examples:
   ./send_email_through_bptickets.py --reply-to 889 --to jane@x.org --cc bob@x.org --cc ann@x.org \
       --body-file r.txt --send
   ./send_email_through_bptickets.py --reply-to 889 --body-file r.txt --tag cleanup --tag final_notice --send
+  ./send_email_through_bptickets.py --customer 889
 
 Example mail.yaml:
   to: a@b.se
@@ -76,7 +81,8 @@ Example mail.yaml:
     BP-ops team
 
 Library:
-  from send_email_through_bptickets import get_settings, send_email, reply_to_conversation
+  from send_email_through_bptickets import get_settings, send_email, reply_to_conversation,
+      conversation_customer
 """
 
 import argparse
@@ -263,6 +269,27 @@ def send_email(settings, to_addr, subject, body, status="active", is_html=False,
     return cid
 
 
+def conversation_customer(settings, conversation_id):
+    """Return (email, name) of the customer of a conversation. Raises TicketError."""
+    cid = int(conversation_id)
+    _, raw = _request(settings, "GET", f"/api/conversations/{cid}")
+    try:
+        conv = json.loads(raw)
+    except ValueError as e:
+        raise TicketError(f"cannot read conversation #{cid}") from e
+    customer = conv.get("customer") if isinstance(conv, dict) else None
+    if not isinstance(customer, dict):
+        raise TicketError(f"conversation #{cid} has no customer")
+    email = (customer.get("email") or "").strip()
+    name = " ".join(p.strip() for p in (customer.get("firstName"), customer.get("lastName"))
+                    if p and p.strip())
+    if "@" not in email:
+        raise TicketError(f"conversation #{cid}: the customer has no email address")
+    if not name:
+        raise TicketError(f"conversation #{cid}: the customer <{email}> has no name")
+    return email, name
+
+
 def assign_conversation(settings, conversation_id, user_id=None):
     """Assign a conversation to an agent (default: the sending user). Raises TicketError."""
     uid = int(user_id if user_id is not None else settings["user_id"])
@@ -352,7 +379,21 @@ def main():
     ap.add_argument("--no-assign", action="store_true", default=None, dest="no_assign",
                     help="for a reply: do not assign the conversation to TICKET_USER_ID")
     ap.add_argument("--send", action="store_true", help="actually send (default: dry run)")
+    ap.add_argument("--customer", metavar="ID", type=int,
+                    help="print 'EMAIL<TAB>NAME' of the customer of conversation ID and exit "
+                         "(reads only, needs only TICKET_API_KEY)")
     args = ap.parse_args()
+
+    if args.customer is not None:
+        settings = get_settings(require_send=False)
+        if not settings["api_key"]:
+            sys.exit("Error: TICKET_API_KEY (environment) is required for --customer.")
+        try:
+            email, name = conversation_customer(settings, args.customer)
+        except TicketError as e:
+            sys.exit(f"FAILED to read the customer of conversation #{args.customer}: {e}")
+        print(f"{email}\t{name}")
+        return
 
     cfg = load_config(args.config) if args.config else {}
     # command-line options override the YAML file

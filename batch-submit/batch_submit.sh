@@ -12,18 +12,21 @@ usage() {
     echo "Usage: $0 LIST_FILE"
     echo ""
     echo "  LIST_FILE  File with one dataset per line, '|' delimited:"
-    echo "             DATASET_FOLDER|MAIL_UPLOADER|MAIL_UPLOADER_NAME[|CONVERSATION_ID]"
+    echo "             DATASET_FOLDER|CONVERSATION_ID[|MAIL_UPLOADER|MAIL_UPLOADER_NAME]"
     echo ""
     echo "  Empty lines and lines starting with '#' are ignored."
     echo "  Each dataset is submitted with submit_dataset.sh inside ./DATASET_FOLDER"
     echo "  (created if missing) and its output is logged to"
     echo "  ./DATASET_FOLDER/submit_dataset.log"
     echo ""
-    echo "  CONVERSATION_ID (optional) is the ticket conversation of the uploader (the number in"
+    echo "  CONVERSATION_ID (required) is the ticket conversation of the uploader (the number in"
     echo "  https://tickets.nbis.se/conversation/<ID>). It is passed to submit_dataset.sh (-c), which"
-    echo "  replies to that conversation and adds the tag 'validation successful' once validation"
-    echo "  has passed and the dataset is submitted. Without CONVERSATION_ID no reply is sent."
-    echo "  To reply to tickets, export TICKET_USER_ID (your agent id, the number in"
+    echo "  reads the uploader's email and name from the customer of that conversation, and replies"
+    echo "  to it and adds the tag 'validation successful' once validation has passed and the"
+    echo "  dataset is submitted."
+    echo "  MAIL_UPLOADER and MAIL_UPLOADER_NAME (optional) replace the email and the name from the"
+    echo "  ticket, e.g. when the uploader is not the person who wrote the ticket."
+    echo "  Export TICKET_USER_ID (your agent id, the number in"
     echo "  https://tickets.nbis.se/users/profile/<id>). TICKET_MAILBOX_ID defaults to 2 and"
     echo "  TICKET_API_KEY is read from vault if it is not set."
     echo ""
@@ -31,8 +34,8 @@ usage() {
     echo "  KUBECONFIG, ACCESS_TOKEN). A missing ~/.sda/s3cmd-bp-master-inbox.conf is created from vault."
     echo ""
     echo "Example LIST_FILE:"
-    echo "  DATASET_AAAAAAA|aaaaaaaaa.aaaaaa@dummy.com|Dummy User|889"
-    echo "  DATASET_BBBBBBB|bbbbbbbbb.bbbbbb@dummy.com|Other User"
+    echo "  DATASET_AAAAAAA|889"
+    echo "  DATASET_BBBBBBB|890|bbbbbbbbb.bbbbbb@dummy.com|Other User"
     exit 1
 }
 
@@ -56,10 +59,8 @@ fi
 
 # Check the prerequisites once, before the first dataset (tools, vault login, KUBECONFIG,
 # credentials; missing credential files are created from vault)
-precheck_args=(-p)
-if awk -F'|' '!/^[[:space:]]*(#|$)/ && $4 ~ /[^[:space:]]/ { found=1 } END { exit !found }' "$LIST_FILE"; then
-    precheck_args+=(-t)
-fi
+# Every row has a conversation id, so the ticket settings are always checked
+precheck_args=(-p -t)
 echo "[batch] Checking prerequisites..."
 if ! bash "$SUBMIT_SCRIPT" "${precheck_args[@]}" < /dev/null; then
     echo "[-] Error: prerequisites are not met. Nothing was submitted." >&2
@@ -84,7 +85,7 @@ REPLIED=()
 # ------------------------------------------------------------------------------
 # Read from fd 3 so that commands inside the loop cannot consume the list file
 line_no=0
-while IFS='|' read -r DATASET_FOLDER MAIL_UPLOADER MAIL_UPLOADER_NAME CONVERSATION_ID _ <&3 || [[ -n "${DATASET_FOLDER:-}" ]]; do
+while IFS='|' read -r DATASET_FOLDER CONVERSATION_ID MAIL_UPLOADER MAIL_UPLOADER_NAME _ <&3 || [[ -n "${DATASET_FOLDER:-}" ]]; do
     line_no=$((line_no + 1))
     DATASET_FOLDER=$(trim "${DATASET_FOLDER:-}")
     MAIL_UPLOADER=$(trim "${MAIL_UPLOADER:-}")
@@ -97,30 +98,33 @@ while IFS='|' read -r DATASET_FOLDER MAIL_UPLOADER MAIL_UPLOADER_NAME CONVERSATI
         continue
     fi
 
-    if [[ -z "$MAIL_UPLOADER" || -z "$MAIL_UPLOADER_NAME" ]]; then
-        echo "[-] Line ${line_no}: missing MAIL_UPLOADER or MAIL_UPLOADER_NAME for '${DATASET_FOLDER}'. Skipping." >&2
-        FAILED+=("${DATASET_FOLDER} (line ${line_no}: malformed row)")
+    if [[ ! "$CONVERSATION_ID" =~ ^[0-9]+$ ]]; then
+        echo "[-] Line ${line_no}: CONVERSATION_ID '${CONVERSATION_ID}' for '${DATASET_FOLDER}' is missing or not a number (format: DATASET_FOLDER|CONVERSATION_ID[|MAIL_UPLOADER|MAIL_UPLOADER_NAME]). Skipping." >&2
+        FAILED+=("${DATASET_FOLDER} (line ${line_no}: missing or invalid CONVERSATION_ID)")
         DATASET_FOLDER=""
         continue
     fi
 
-    if [[ -n "$CONVERSATION_ID" && ! "$CONVERSATION_ID" =~ ^[0-9]+$ ]]; then
-        echo "[-] Line ${line_no}: CONVERSATION_ID '${CONVERSATION_ID}' for '${DATASET_FOLDER}' is not a number. Skipping." >&2
-        FAILED+=("${DATASET_FOLDER} (line ${line_no}: invalid CONVERSATION_ID)")
+    if [[ -n "$MAIL_UPLOADER" && "$MAIL_UPLOADER" != *@* ]]; then
+        echo "[-] Line ${line_no}: MAIL_UPLOADER '${MAIL_UPLOADER}' for '${DATASET_FOLDER}' is not an email address. Skipping." >&2
+        FAILED+=("${DATASET_FOLDER} (line ${line_no}: invalid MAIL_UPLOADER)")
         DATASET_FOLDER=""
         continue
     fi
 
     echo "=========================================================================="
-    echo " [batch] Submitting ${DATASET_FOLDER} (${MAIL_UPLOADER_NAME} <${MAIL_UPLOADER}>)"
+    echo " [batch] Submitting ${DATASET_FOLDER} (conversation #${CONVERSATION_ID})"
     echo "=========================================================================="
 
     mkdir -p "${WORK_DIR}/${DATASET_FOLDER}"
     LOG_FILE="${WORK_DIR}/${DATASET_FOLDER}/submit_dataset.log"
 
-    submit_args=(-d "$DATASET_FOLDER" -n "$MAIL_UPLOADER_NAME" -m "$MAIL_UPLOADER")
-    if [[ -n "$CONVERSATION_ID" ]]; then
-        submit_args+=(-c "$CONVERSATION_ID")
+    submit_args=(-d "$DATASET_FOLDER" -c "$CONVERSATION_ID")
+    if [[ -n "$MAIL_UPLOADER" ]]; then
+        submit_args+=(-m "$MAIL_UPLOADER")
+    fi
+    if [[ -n "$MAIL_UPLOADER_NAME" ]]; then
+        submit_args+=(-n "$MAIL_UPLOADER_NAME")
     fi
 
     # Run in a subshell so that cd and failures do not affect the batch loop
@@ -133,9 +137,7 @@ while IFS='|' read -r DATASET_FOLDER MAIL_UPLOADER MAIL_UPLOADER_NAME CONVERSATI
     if [[ $rc -eq 0 ]]; then
         echo "[+] ${DATASET_FOLDER}: submitted successfully."
         SUCCEEDED+=("${DATASET_FOLDER}")
-        if [[ -n "$CONVERSATION_ID" ]]; then
-            REPLIED+=("${DATASET_FOLDER} (conversation #${CONVERSATION_ID})")
-        fi
+        REPLIED+=("${DATASET_FOLDER} (conversation #${CONVERSATION_ID})")
     elif [[ $rc -eq $EXIT_REPLY_FAILED ]]; then
         echo "[-] ${DATASET_FOLDER}: submitted, but the reply to conversation #${CONVERSATION_ID} FAILED. See ${LOG_FILE}" >&2
         SUCCEEDED+=("${DATASET_FOLDER}")
