@@ -80,6 +80,17 @@ up under Mine. Use `--no-assign` (or `assign: false` in YAML) to leave the assig
 is. If the assignment fails, the error says the reply was already sent, with the
 conversation id; it is not sent again. New emails are always assigned to the sender.
 
+## Read the customer of a conversation
+
+`--customer ID` prints the email and the name of the conversation's customer, separated
+by a tab, and exits. It only reads the conversation, so it needs only `TICKET_API_KEY`
+and no `--send`. `submit_dataset.sh` uses it to get the uploader's name and email.
+
+```bash
+./send_email_through_bptickets.py --customer 1234
+# jane.doe@example.org	Jane Doe
+```
+
 ## Rich text (HTML) body
 
 Write the body as HTML and add `--html` (or `html: true` in YAML). The body is sent as
@@ -267,6 +278,7 @@ except TicketError as e:
 | `--html` | the body is HTML |
 | `--status STATUS` | `active`, `pending` or `closed` |
 | `--send` | actually send (default: dry run) |
+| `--customer ID` | print `EMAIL<TAB>NAME` of the conversation's customer and exit |
 
 ## Troubleshooting
 

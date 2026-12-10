@@ -1,9 +1,9 @@
 # batch-submit
 
 Submit several BigPicture datasets from the inbox in one go. For each dataset the
-scripts validate it, submit it for ingestion and, if you give a ticket number, reply
-to the uploader with a "validation passed" message and add the tag
-`validation successful` to the ticket.
+scripts read the uploader's name and email from the uploader's ticket, validate the
+dataset, submit it for ingestion, then reply to the ticket with a "validation passed"
+message and add the tag `validation successful`.
 
 ## Get started
 
@@ -17,8 +17,7 @@ to the uploader with a "validation passed" message and add the tag
   `cluster_v2/k8s_cluster/scripts/get_kubeconfig.sh` in BigPicture-Deployment.
 - `ACCESS_TOKEN`: `export ACCESS_TOKEN=...`, or have the `access_token` line in
   `~/.sda/s3cmd-bp-download.conf` (read automatically).
-- Only if you want to reply to tickets: your ticketing agent id, the number in
-  `https://tickets.nbis.se/users/profile/<id>`:
+- Your ticketing agent id, the number in `https://tickets.nbis.se/users/profile/<id>`:
 
   ```bash
   export TICKET_USER_ID=9
@@ -31,20 +30,24 @@ for you, see [Credentials](#credentials).
 
 ### 2. Write a list file
 
-One dataset per line, fields separated by `|`:
+One dataset per line: the dataset folder and the ticket number, separated by `|`:
 
 ```
-DATASET_AAAAAAA|aaaaaaaaa.aaaaaa@dummy.com|Dummy User|889
-DATASET_BBBBBBB|bbbbbbbbb.bbbbbb@dummy.com|Other User
+DATASET_AAAAAAA|889
+DATASET_BBBBBBB|890|bbbbbbbbb.bbbbbb@dummy.com|Other User
 # lines starting with # and empty lines are ignored
 ```
 
 | Field | Meaning |
 |---|---|
 | `DATASET_FOLDER` | dataset folder name in the inbox |
-| `MAIL_UPLOADER` | uploader's email |
-| `MAIL_UPLOADER_NAME` | uploader's name, as in the ticket |
-| `CONVERSATION_ID` | optional: the number in `https://tickets.nbis.se/conversation/<ID>`. Without it, no reply is sent. |
+| `CONVERSATION_ID` | required: the number in `https://tickets.nbis.se/conversation/<ID>`. The uploader's email and name are read from the customer of this ticket. |
+| `MAIL_UPLOADER` | optional: uploader's email, replaces the one from the ticket |
+| `MAIL_UPLOADER_NAME` | optional: uploader's name, replaces the one from the ticket |
+
+Give the last two only when the ticket's customer is not the uploader, or the name in
+the ticket is wrong. Leave a field empty to keep the value from the ticket, e.g.
+`DATASET_CCCCCCC|891||Correct Name`.
 
 ### 3. Run it
 
@@ -63,7 +66,7 @@ or was submitted but not replied to.
 
 | Exit code of a dataset | Meaning | What to do |
 |---|---|---|
-| 0 | Submitted (and replied, if asked) | nothing |
+| 0 | Submitted and replied | nothing |
 | 1 | Failed **before** submitting (a check, the validation) | Read `DATASET_X/submit_dataset.log`, fix, run again |
 | 3 | **Submitted, but the reply failed** | Do **not** submit again. Reply by hand in the ticket and add the tag. |
 
@@ -72,15 +75,17 @@ are not skipped on a second run: remove them from the list file first.
 
 ## What happens for each dataset
 
-1. The inbox listing is refreshed if it is older than a day (`bpprod-inbox-all.s3.txt` in
+1. The uploader's email and name are read from the ticket (unless given in the list).
+   If the ticket cannot be read, nothing is submitted.
+2. The inbox listing is refreshed if it is older than a day (`bpprod-inbox-all.s3.txt` in
    the working directory), and the uploader's folder is found in it.
-2. The dataset's file list is written.
-3. **Dry-run validation.** The dataset is submitted only if the validator reports
+3. The dataset's file list is written.
+4. **Dry-run validation.** The dataset is submitted only if the validator reports
    `All checks passed`. Otherwise it stops here and nothing is submitted.
-4. `xml-files` and `xsd-files` are moved to `bak/` and the dataset is submitted to production.
-5. With a conversation id: a reply is sent to the uploader, the ticket gets the tag
+5. `xml-files` and `xsd-files` are moved to `bak/` and the dataset is submitted to production.
+6. A reply is sent to the uploader, the ticket gets the tag
    `validation successful`, and it is assigned to `TICKET_USER_ID`.
-6. `<DATASET_FOLDER>.info.conf` is written (dataset id, uploader, organisation).
+7. `<DATASET_FOLDER>.info.conf` is written (dataset id, uploader, organisation).
 
 The reply is sent only after the submission, and the settings for it are checked
 **before** anything is submitted.
@@ -90,10 +95,11 @@ The reply is sent only after the submission, and the settings for it are checked
 ```bash
 mkdir DATASET_AAAAAAA && cd DATASET_AAAAAAA        # the folder name must match -d
 /path/to/sda-bpctl/batch-submit/submit_dataset.sh \
-    -d DATASET_AAAAAAA -n "Dummy User" -m aaaaaaaaa.aaaaaa@dummy.com -c 889
+    -d DATASET_AAAAAAA -c 889
 ```
 
-`-c` is optional. The script refuses to run if the directory name differs from the
+`-n NAME` and `-m EMAIL` replace the name and email from the ticket. Without a ticket,
+give `-n` and `-m` instead of `-c`; then no reply is sent. The script refuses to run if the directory name differs from the
 dataset folder. `submit_dataset.sh -p` only runs the prerequisite checks (add `-t` to
 check the ticket settings too).
 
@@ -104,7 +110,7 @@ Created for you when needed:
 | What | Source in vault | When |
 |---|---|---|
 | `~/.sda/s3cmd-bp-master-inbox.conf` (mode 600) | `bp-secrets/S3_keys/STO2/inbox` (keys), `bp-secrets/S3_keys/STO2` (endpoint) | the file is missing |
-| `TICKET_API_KEY` | `bp-secrets/bp-tickets`, field `apikey` | a list row has a conversation id and the key is not exported. Kept in memory only. |
+| `TICKET_API_KEY` | `bp-secrets/bp-tickets`, field `apikey` | the key is not exported. Kept in memory only. |
 
 An existing file is never overwritten. After a key rotation, rebuild it with
 `./setup_credentials.sh --force`.
@@ -119,8 +125,12 @@ Optional settings: `TICKET_MAILBOX_ID` (default `2`), `TICKET_URL` (default
 - **`kubectl get ns` failed**: the kubeconfig is expired or the cluster is unreachable
   (VPN?). Create a fresh kubeconfig.
 - **`KUBECONFIG file ... not found`** or **`ACCESS_TOKEN is not set`**: see step 1.
-- **`TICKET_USER_ID must be set to a number`**: export your agent id (step 1). Only needed
-  when the list has conversation ids.
+- **`TICKET_USER_ID must be set to a number`**: export your agent id (step 1).
+- **`could not read the uploader from conversation #N`**: check the ticket number. If the
+  ticket's customer has no name or email, give them in the list
+  (`DATASET|N|email|name`).
+- **`CONVERSATION_ID ... is missing or not a number`**: the row is in the old format
+  (`DATASET|email|name|id`). Use `DATASET|id`.
 - **`could not read TICKET_API_KEY from vault`**: your vault policy may not allow
   `bp-secrets/bp-tickets`. Export `TICKET_API_KEY` yourself.
 - **`Could not determine USER_ID`**: the folder is not in the inbox listing. Delete
