@@ -153,7 +153,7 @@ Will send email notifications about dataset finalization to a fixed list of part
 
 `bigpicture submission`: recieves a mail about dataset creation and attachments with `dataset.txt` and `policy.txt`
 
-`bigpicture PO`: recieves a mail about dataset creation and attachments with `rems.txt`, `dataset.txt` and `policy.txt`
+`REMS` (Jarno Laitinen, CSC): recieves a mail about dataset creation, asking for a REMS entry, with attachments `rems.txt`, `dataset.txt` and `policy.txt`
 
 `uploader`: recieves a mail confirming the creation of the dataset is completed with attachments `<datasetFolder>-stableIDs.txt`
 

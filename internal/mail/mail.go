@@ -46,7 +46,7 @@ func init() {
 
 func Run(cfg *config.Config) error {
 	m := New(cfg)
-	for _, recipient := range []string{"BigPicture", "Minttu", "Submitter"} {
+	for _, recipient := range []string{"BigPicture", "REMS", "Submitter"} {
 		if err := m.Notify(recipient, dryRun); err != nil {
 			return fmt.Errorf("failed to notify %s: %w", recipient, err)
 		}
@@ -105,10 +105,9 @@ func New(c *config.Config) *Mail {
 				subject:     fmt.Sprintf("Dataset %s has been ingested", c.DatasetID),
 				attachments: []string{fmt.Sprintf("%s/xml/dataset.txt", DataDirectory), fmt.Sprintf("%s/xml/policy.txt", DataDirectory)},
 			},
-			"Minttu": {
-				email:       "minttu.sauramo@hus.fi",
-				cc:          []string{"jarno.laitinen@csc.fi"},
-				template:    "notify-minttu.html",
+			"REMS": {
+				email:       "jarno.laitinen@csc.fi",
+				template:    "notify-rems.html",
 				subject:     fmt.Sprintf("Dataset %s has been ingested", c.DatasetID),
 				attachments: []string{fmt.Sprintf("%s/xml/dataset.txt", DataDirectory), fmt.Sprintf("%s/xml/rems.txt", DataDirectory), fmt.Sprintf("%s/xml/policy.txt", DataDirectory)},
 			},
