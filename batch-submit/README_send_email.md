@@ -86,6 +86,10 @@ conversation id; it is not sent again. New emails are always assigned to the sen
 by a tab, and exits. It only reads the conversation, so it needs only `TICKET_API_KEY`
 and no `--send`. `submit_dataset.sh` uses it to get the uploader's name and email.
 
+The name is cleaned up for use in a greeting: tags in brackets or parentheses are
+dropped and "Last, First" becomes "First Last", so `Vergauwen, Maarten [JRDBE]` is
+printed as `Maarten Vergauwen`.
+
 ```bash
 ./send_email_through_bptickets.py --customer 1234
 # jane.doe@example.org	Jane Doe
