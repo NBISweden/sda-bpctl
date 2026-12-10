@@ -57,9 +57,9 @@ Nothing is sent unless --send is given; the default is a dry run that prints the
 Customer lookup: --customer ID prints the email and the name of the customer of
 conversation ID, tab separated, and exits. The name is cleaned up: tags in brackets or
 parentheses and digits at the end of a word are dropped, and "Last, First" becomes
-"First Last" ("Vergauwen, Maarten [JRDBE]" -> "Maarten Vergauwen", "Mueller, Johann-1"
--> "Johann Mueller"). If the ticket has no usable name, it is made from the email
-address when that looks like first.last@... ("johann.mueller@x.org" -> "Johann Mueller");
+"First Last" ("Doe, Jane [ABCDE]" -> "Jane Doe", "Smith, John-1"
+-> "John Smith"). If the ticket has no usable name, it is made from the email
+address when that looks like first.last@... ("john.smith@example.org" -> "John Smith");
 otherwise the lookup fails. It only reads the conversation and needs only
 TICKET_API_KEY. submit_dataset.sh uses it to get the uploader's email and name.
 
@@ -280,12 +280,12 @@ def clean_person_name(name):
 
     Drops tags in brackets or parentheses (e.g. a department code), quotes and digits at
     the end of a word (e.g. a duplicate counter), and turns "Last, First" into "First Last":
-      "Vergauwen, Maarten [JRDBE]" -> "Maarten Vergauwen"
-      "Mueller, Johann-1"          -> "Johann Mueller"
+      "Doe, Jane [ABCDE]" -> "Jane Doe"
+      "Smith, John-1"     -> "John Smith"
     """
     name = re.sub(r"\[[^\]]*\]|\([^)]*\)|<[^>]*>", " ", name or "")
     name = name.replace('"', " ").strip().strip("'")  # keep apostrophes: O'Brien
-    name = re.sub(r"[-_.]?\d+\b", " ", name)  # "Johann-1", "Smith2", "Bob 3"
+    name = re.sub(r"[-_.]?\d+\b", " ", name)  # "John-1", "Smith2", "Bob 3"
     parts = [p.strip() for p in name.split(",")]
     if len(parts) == 2 and all(parts):
         name = f"{parts[1]} {parts[0]}"

@@ -88,8 +88,8 @@ and no `--send`. `submit_dataset.sh` uses it to get the uploader's name and emai
 
 The name is cleaned up for use in a greeting: tags in brackets or parentheses and
 digits at the end of a word are dropped, and "Last, First" becomes "First Last", so
-`Vergauwen, Maarten [JRDBE]` is printed as `Maarten Vergauwen` and `Mueller, Johann-1`
-as `Johann Mueller`. If the customer has no usable name, it is made from the email
+`Doe, Jane [ABCDE]` is printed as `Jane Doe` and `Smith, John-1`
+as `John Smith`. If the customer has no usable name, it is made from the email
 address when that looks like `first.last@...` (a `note:` is printed on stderr);
 otherwise `--customer` fails.
 
