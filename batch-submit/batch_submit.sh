@@ -4,6 +4,11 @@ set -uo pipefail
 
 # Exit code of submit_dataset.sh: dataset submitted, but the reply to the conversation failed
 EXIT_REPLY_FAILED=3
+# Exit code of submit_dataset.sh: production submission started, but could not be confirmed
+EXIT_SUBMIT_UNVERIFIED=4
+
+# The logs contain the output of the validator: keep them readable by the owner only
+umask 077
 
 # ------------------------------------------------------------------------------
 # Usage / Help Function
@@ -78,6 +83,7 @@ WORK_DIR="$PWD"
 SUCCEEDED=()
 FAILED=()
 REPLY_FAILED=()
+UNVERIFIED=()
 REPLIED=()
 
 # ------------------------------------------------------------------------------
@@ -138,6 +144,9 @@ while IFS='|' read -r DATASET_FOLDER CONVERSATION_ID MAIL_UPLOADER MAIL_UPLOADER
         echo "[+] ${DATASET_FOLDER}: submitted successfully."
         SUCCEEDED+=("${DATASET_FOLDER}")
         REPLIED+=("${DATASET_FOLDER} (conversation #${CONVERSATION_ID})")
+    elif [[ $rc -eq $EXIT_SUBMIT_UNVERIFIED ]]; then
+        echo "[-] ${DATASET_FOLDER}: production submission started but NOT confirmed; no reply sent. Do NOT submit again. See ${LOG_FILE}" >&2
+        UNVERIFIED+=("${DATASET_FOLDER} (conversation #${CONVERSATION_ID}, log: ${LOG_FILE})")
     elif [[ $rc -eq $EXIT_REPLY_FAILED ]]; then
         echo "[-] ${DATASET_FOLDER}: submitted, but the reply to conversation #${CONVERSATION_ID} FAILED. See ${LOG_FILE}" >&2
         SUCCEEDED+=("${DATASET_FOLDER}")
@@ -168,11 +177,15 @@ echo "Replied to conversation (${#REPLIED[@]}):"
 for ds in ${REPLIED[@]+"${REPLIED[@]}"}; do
     echo "    + $ds"
 done
+echo "Submission started but NOT confirmed, no reply sent; check by hand (${#UNVERIFIED[@]}):"
+for ds in ${UNVERIFIED[@]+"${UNVERIFIED[@]}"}; do
+    echo "    - $ds"
+done
 echo "Submitted, but reply FAILED (${#REPLY_FAILED[@]}):"
 for ds in ${REPLY_FAILED[@]+"${REPLY_FAILED[@]}"}; do
     echo "    - $ds"
 done
 
-if [[ ${#FAILED[@]} -gt 0 || ${#REPLY_FAILED[@]} -gt 0 ]]; then
+if [[ ${#FAILED[@]} -gt 0 || ${#REPLY_FAILED[@]} -gt 0 || ${#UNVERIFIED[@]} -gt 0 ]]; then
     exit 1
 fi

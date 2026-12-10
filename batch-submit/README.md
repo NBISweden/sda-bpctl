@@ -74,8 +74,14 @@ or was submitted but not replied to.
 | 0 | Submitted and replied | nothing |
 | 1 | Failed **before** submitting (a check, the validation) | Read `DATASET_X/submit_dataset.log`, fix, run again |
 | 3 | **Submitted, but the reply failed** | Do **not** submit again. Reply by hand in the ticket and add the tag. |
+| 4 | **Submission started but not confirmed** (no reply sent) | Do **not** submit again. Check the `accession` in the inbox `dataset.xml` and the ingestion job by hand. |
 
-`batch_submit.sh` exits 1 if any dataset failed or any reply failed. Finished datasets
+Exit code 4 means the validator did not confirm every step of the production
+submission: `dataset_id.txt` is missing, there is no `VALIDATION SUCCESSFUL`, the
+ingestion job was not applied, or `sed` reported errors. Its output is kept in
+`DATASET_X/submit_production.out`.
+
+`batch_submit.sh` exits 1 if any dataset failed, was not confirmed or any reply failed. Finished datasets
 are not skipped on a second run: remove them from the list file first.
 
 ## What happens for each dataset
@@ -125,6 +131,8 @@ Optional settings: `TICKET_MAILBOX_ID` (default `2`), `TICKET_URL` (default
 `TICKET_API_KEY` is used instead of the one in vault.
 
 ## Troubleshooting
+
+- **An exported `WORKDIR`** is ignored: the validator always works in the dataset folder.
 
 - **`You must log in to https://vault.nbis.se`**: run `vault login` again.
 - **`kubectl get ns` failed**: the kubeconfig is expired or the cluster is unreachable

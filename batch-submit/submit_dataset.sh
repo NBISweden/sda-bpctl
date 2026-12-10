@@ -26,14 +26,17 @@ usage() {
     echo "Prerequisites: s3cmd, vault (logged in), kubectl, bpctl, xmllint, crypt4gh, jq, KUBECONFIG, ACCESS_TOKEN."
     echo "Missing ~/.sda/s3cmd-bp-master-inbox.conf and TICKET_API_KEY are fetched from vault."
     echo ""
-    echo "Exit codes: 0 ok, 1 error, 3 dataset submitted but the reply to the conversation FAILED"
-    echo "(do not submit again; check the conversation by hand)."
+    echo "Exit codes: 0 ok, 1 error before anything was submitted, 3 dataset submitted but the reply"
+    echo "to the conversation FAILED (do not submit again; check the conversation by hand),"
+    echo "4 the production submission started but could not be confirmed (no reply was sent;"
+    echo "do not submit again; check the dataset and the ingestion job by hand)."
     exit 1
 }
 
 # Tag added to the conversation when the validation-passed reply is sent
 VALIDATION_TAG="validation successful"
 EXIT_REPLY_FAILED=3
+EXIT_SUBMIT_UNVERIFIED=4
 
 # Parse Command-Line Options
 DATASET_FOLDER=""
@@ -94,6 +97,9 @@ SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)
 
 # The validator of this repository (it lives next to this folder)
 VALIDATOR_CMD="$SCRIPT_PATH/../validator/validator.sh"
+# The validator works in $WORKDIR when it is set: always make that the dataset folder, so an
+# exported WORKDIR (e.g. from a shell profile) cannot send its files somewhere else
+export WORKDIR="$PWD"
 export VAULT_ADDR="${VAULT_ADDR:-https://vault.nbis.se}"
 
 # Ticket settings: the mailbox defaults to 2, TICKET_USER_ID must be set by each user
@@ -325,12 +331,30 @@ if [[ -d "xsd-files" ]]; then
 fi
 
 echo "[+] Executing production submission..."
+SUBMIT_OUTPUT_FILE="submit_production.out"
+submit_rc=0
 "$VALIDATOR_CMD" -c prod \
     -u "$USER_ID" \
     -d "$DATASET_FOLDER" \
     -t "$ACCESS_TOKEN" \
     -n "$MAIL_UPLOADER_NAME" \
-    -e "$MAIL_UPLOADER"
+    -e "$MAIL_UPLOADER" 2>&1 | tee "$SUBMIT_OUTPUT_FILE" || submit_rc=$?
+
+# The validator can return 0 after steps failed: confirm that the submission really went
+# through before the uploader is told so
+submit_problems=()
+[[ $submit_rc -eq 0 ]] || submit_problems+=("the validator exited with ${submit_rc}")
+[[ -s dataset_id.txt ]] || submit_problems+=("dataset_id.txt was not written in $PWD")
+grep -q "VALIDATION SUCCESSFUL" "$SUBMIT_OUTPUT_FILE" || submit_problems+=("no 'VALIDATION SUCCESSFUL'")
+grep -qE '^job\.batch/.* (serverside-applied|created|configured)' "$SUBMIT_OUTPUT_FILE" ||
+    submit_problems+=("the ingestion job was not applied")
+grep -q '^sed: ' "$SUBMIT_OUTPUT_FILE" && submit_problems+=("sed reported errors")
+if [[ ${#submit_problems[@]} -gt 0 ]]; then
+    echo "[-] ERROR: the production submission of ${DATASET_FOLDER} could not be confirmed:" >&2
+    printf '    - %s\n' "${submit_problems[@]}" >&2
+    echo "[-] No reply was sent. Do NOT submit again: check the dataset.xml accession in the inbox and the ingestion job by hand." >&2
+    exit "$EXIT_SUBMIT_UNVERIFIED"
+fi
 
 # ------------------------------------------------------------------------------
 # Tell the uploader: validation passed and the dataset is submitted.
