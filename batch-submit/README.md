@@ -47,9 +47,9 @@ DATASET_BBBBBBB|890|bbbbbbbbb.bbbbbb@dummy.com|Other User
 
 The name from the ticket is cleaned up: tags in brackets or parentheses and digits at
 the end of a word are dropped, and "Last, First" becomes "First Last"
-(`Vergauwen, Maarten [JRDBE]` becomes `Maarten Vergauwen`, `Mueller, Johann-1` becomes
-`Johann Mueller`). If no name is left, it is made from the email address when that
-looks like `first.last@...` (`johann.mueller@x.org` becomes `Johann Mueller`, with a
+(`Doe, Jane [ABCDE]` becomes `Jane Doe`, `Smith, John-1` becomes
+`John Smith`). If no name is left, it is made from the email address when that
+looks like `first.last@...` (`john.smith@example.org` becomes `John Smith`, with a
 `note:` in the log); an address like `info@...` or `jdoe@...` gives no name and the
 dataset stops before anything is submitted. Each dataset's log shows the name and email
 used (`[+] Uploader: ...`).
