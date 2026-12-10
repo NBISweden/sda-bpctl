@@ -48,8 +48,11 @@ DATASET_BBBBBBB|890|bbbbbbbbb.bbbbbb@dummy.com|Other User
 The name from the ticket is cleaned up: tags in brackets or parentheses and digits at
 the end of a word are dropped, and "Last, First" becomes "First Last"
 (`Vergauwen, Maarten [JRDBE]` becomes `Maarten Vergauwen`, `Mueller, Johann-1` becomes
-`Johann Mueller`). Each dataset's log shows the name and email used
-(`[+] Uploader: ...`).
+`Johann Mueller`). If no name is left, it is made from the email address when that
+looks like `first.last@...` (`johann.mueller@x.org` becomes `Johann Mueller`, with a
+`note:` in the log); an address like `info@...` or `jdoe@...` gives no name and the
+dataset stops before anything is submitted. Each dataset's log shows the name and email
+used (`[+] Uploader: ...`).
 
 Give the last two only when the ticket's customer is not the uploader, or the name in
 the ticket is still wrong after the clean-up. Leave a field empty to keep the value from the ticket, e.g.
@@ -141,8 +144,8 @@ Optional settings: `TICKET_MAILBOX_ID` (default `2`), `TICKET_URL` (default
 - **`KUBECONFIG file ... not found`** or **`ACCESS_TOKEN is not set`**: see step 1.
 - **`TICKET_USER_ID must be set to a number`**: export your agent id (step 1).
 - **`could not read the uploader from conversation #N`**: check the ticket number. If the
-  ticket's customer has no name or email, give them in the list
-  (`DATASET|N|email|name`).
+  ticket's customer has no email, or no name and an email that is not `first.last@...`,
+  give them in the list (`DATASET|N|email|name`).
 - **`CONVERSATION_ID ... is missing or not a number`**: the row is in the old format
   (`DATASET|email|name|id`). Use `DATASET|id`.
 - **`could not read TICKET_API_KEY from vault`**: your vault policy may not allow

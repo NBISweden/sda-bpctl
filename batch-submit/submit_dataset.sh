@@ -232,6 +232,7 @@ if [[ -n "$CONVERSATION_ID" && ( -z "$MAIL_UPLOADER_NAME" || -z "$MAIL_UPLOADER"
     echo "[+] Reading the uploader from conversation #${CONVERSATION_ID}..."
     if ! customer=$(python3 "$SEND_EMAIL_SCRIPT" --customer "$CONVERSATION_ID" < /dev/null); then
         echo "[-] Error: could not read the uploader from conversation #${CONVERSATION_ID}. Nothing was submitted." >&2
+        echo "    Give the name (and email) yourself: -n NAME -m EMAIL, or in the list file DATASET_FOLDER|${CONVERSATION_ID}|EMAIL|NAME" >&2
         exit 1
     fi
     IFS=$'\t' read -r ticket_email ticket_name <<< "$customer"
