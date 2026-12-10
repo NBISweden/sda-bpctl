@@ -56,8 +56,9 @@ Nothing is sent unless --send is given; the default is a dry run that prints the
 
 Customer lookup: --customer ID prints the email and the name of the customer of
 conversation ID, tab separated, and exits. The name is cleaned up: tags in brackets or
-parentheses are dropped and "Last, First" becomes "First Last"
-("Vergauwen, Maarten [JRDBE]" -> "Maarten Vergauwen"). It only reads the conversation and needs only
+parentheses and digits at the end of a word are dropped, and "Last, First" becomes
+"First Last" ("Vergauwen, Maarten [JRDBE]" -> "Maarten Vergauwen", "Mueller, Johann-1"
+-> "Johann Mueller"). It only reads the conversation and needs only
 TICKET_API_KEY. submit_dataset.sh uses it to get the uploader's email and name.
 
 Examples:
@@ -275,12 +276,14 @@ def send_email(settings, to_addr, subject, body, status="active", is_html=False,
 def clean_person_name(name):
     """Make a display name from an email header readable as "First Last".
 
-    Drops tags in brackets or parentheses (e.g. a department code) and quotes, and
-    turns "Last, First" into "First Last":
+    Drops tags in brackets or parentheses (e.g. a department code), quotes and digits at
+    the end of a word (e.g. a duplicate counter), and turns "Last, First" into "First Last":
       "Vergauwen, Maarten [JRDBE]" -> "Maarten Vergauwen"
+      "Mueller, Johann-1"          -> "Johann Mueller"
     """
     name = re.sub(r"\[[^\]]*\]|\([^)]*\)|<[^>]*>", " ", name or "")
     name = name.replace('"', " ").strip().strip("'")  # keep apostrophes: O'Brien
+    name = re.sub(r"[-_.]?\d+\b", " ", name)  # "Johann-1", "Smith2", "Bob 3"
     parts = [p.strip() for p in name.split(",")]
     if len(parts) == 2 and all(parts):
         name = f"{parts[1]} {parts[0]}"
