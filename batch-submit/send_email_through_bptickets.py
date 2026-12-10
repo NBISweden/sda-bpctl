@@ -58,7 +58,9 @@ Customer lookup: --customer ID prints the email and the name of the customer of
 conversation ID, tab separated, and exits. The name is cleaned up: tags in brackets or
 parentheses and digits at the end of a word are dropped, and "Last, First" becomes
 "First Last" ("Vergauwen, Maarten [JRDBE]" -> "Maarten Vergauwen", "Mueller, Johann-1"
--> "Johann Mueller"). It only reads the conversation and needs only
+-> "Johann Mueller"). If the ticket has no usable name, it is made from the email
+address when that looks like first.last@... ("johann.mueller@x.org" -> "Johann Mueller");
+otherwise the lookup fails. It only reads the conversation and needs only
 TICKET_API_KEY. submit_dataset.sh uses it to get the uploader's email and name.
 
 Examples:
@@ -290,9 +292,22 @@ def clean_person_name(name):
     return " ".join(name.replace(",", " ").split())
 
 
+def name_from_email(email):
+    """Guess "First Last" from an address like first.last@x or first_last-2@x.
+
+    Returns "" when the part before @ is not at least two words of letters (e.g.
+    info@, admin@, jdoe@, j.doe@), since such a guess would not be a person's name."""
+    local = (email or "").split("@", 1)[0].split("+", 1)[0]
+    parts = [p for p in re.split(r"[._-]+", re.sub(r"\d+", " ", local)) for p in p.split()]
+    if len(parts) < 2 or not all(p.isalpha() and len(p) >= 2 for p in parts):
+        return ""
+    return " ".join(p[0].upper() + p[1:].lower() for p in parts)
+
+
 def conversation_customer(settings, conversation_id):
-    """Return (email, name) of the customer of a conversation; the name is cleaned with
-    clean_person_name. Raises TicketError."""
+    """Return (email, name) of the customer of a conversation. The name is cleaned with
+    clean_person_name; if nothing is left, it is guessed from the email address with
+    name_from_email (a note is printed on stderr). Raises TicketError."""
     cid = int(conversation_id)
     _, raw = _request(settings, "GET", f"/api/conversations/{cid}")
     try:
@@ -308,7 +323,12 @@ def conversation_customer(settings, conversation_id):
     if "@" not in email:
         raise TicketError(f"conversation #{cid}: the customer has no email address")
     if not name:
-        raise TicketError(f"conversation #{cid}: the customer <{email}> has no name")
+        name = name_from_email(email)
+        if not name:
+            raise TicketError(f"conversation #{cid}: the customer <{email}> has no name, "
+                              "and none can be made from the email address")
+        print(f"note: conversation #{cid} has no customer name; using '{name}', made from "
+              f"<{email}>", file=sys.stderr)
     return email, name
 
 
