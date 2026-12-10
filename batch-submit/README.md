@@ -45,9 +45,10 @@ DATASET_BBBBBBB|890|bbbbbbbbb.bbbbbb@dummy.com|Other User
 | `MAIL_UPLOADER` | optional: uploader's email, replaces the one from the ticket |
 | `MAIL_UPLOADER_NAME` | optional: uploader's name, replaces the one from the ticket |
 
-The name from the ticket is cleaned up: tags in brackets or parentheses are dropped
-and "Last, First" becomes "First Last" (`Vergauwen, Maarten [JRDBE]` becomes
-`Maarten Vergauwen`). Each dataset's log shows the name and email used
+The name from the ticket is cleaned up: tags in brackets or parentheses and digits at
+the end of a word are dropped, and "Last, First" becomes "First Last"
+(`Vergauwen, Maarten [JRDBE]` becomes `Maarten Vergauwen`, `Mueller, Johann-1` becomes
+`Johann Mueller`). Each dataset's log shows the name and email used
 (`[+] Uploader: ...`).
 
 Give the last two only when the ticket's customer is not the uploader, or the name in
