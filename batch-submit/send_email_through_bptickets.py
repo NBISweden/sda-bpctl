@@ -264,9 +264,9 @@ def send_email(settings, to_addr, subject, body, status="active", is_html=False,
         "customer": {"email": to_addr},
         "threads": [thread],
     }
-    # 201 Created, the conversation id is in the X-FreeScout-Conversation-Id header
+    # 201 Created, the id of the new conversation is in the Resource-ID header
     headers, _ = _request(settings, "POST", "/api/conversations", payload)
-    cid = headers.get("X-FreeScout-Conversation-Id")
+    cid = headers.get("Resource-ID")
     if normalize_list(tags):
         if not cid:
             raise TicketError("the message was sent but the conversation id is unknown, "

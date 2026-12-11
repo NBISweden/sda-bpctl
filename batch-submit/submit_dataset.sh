@@ -2,13 +2,17 @@
 
 set -euo pipefail
 
+# Everything this script and the validator write (config.yaml and the job files hold the
+# access token, xml-files and bak/ hold decrypted metadata) is readable by the owner only
+umask 077
+
 # ------------------------------------------------------------------------------
 # Usage / Help Function
 # ------------------------------------------------------------------------------
 usage() {
-    echo "Usage: $0 -d DATASET_FOLDER -c CONVERSATION_ID [-n MAIL_UPLOADER_NAME] [-m MAIL_UPLOADER]"
-    echo "       $0 -d DATASET_FOLDER -n MAIL_UPLOADER_NAME -m MAIL_UPLOADER"
-    echo "       $0 -p [-t]"
+    echo "Usage: $0 -d DATASET_FOLDER -c CONVERSATION_ID [-n MAIL_UPLOADER_NAME] [-m MAIL_UPLOADER] [-v] [-f]"
+    echo "       $0 -d DATASET_FOLDER -n MAIL_UPLOADER_NAME -m MAIL_UPLOADER [-v] [-f]"
+    echo "       $0 -p [-t] [-v]"
     echo "  -d  Dataset folder name (Mandatory)"
     echo "  -c  Ticket conversation id, the number in https://tickets.nbis.se/conversation/<ID>."
     echo "      The uploader's name and email are read from the customer of that conversation."
@@ -19,9 +23,14 @@ usage() {
     echo "  -n  Mail uploader name. With -c: overrides the name from the ticket."
     echo "  -m  Mail uploader email. With -c: overrides the email from the ticket."
     echo "      Without -c, both -n and -m are needed and no reply is sent."
+    echo "  -v  Validate only (dry run): read the uploader, run the validator with --dry-run and"
+    echo "      stop. Nothing is submitted and no reply is sent; TICKET_USER_ID is not needed."
+    echo "  -f  Submit even if the folder already has a dataset_id.txt (i.e. it was submitted"
+    echo "      before). Without -f such a dataset is refused, so it never gets a second id."
     echo "  -p  Only check the prerequisites (tools, vault login, KUBECONFIG, credentials),"
     echo "      create the missing credential files from vault, and exit. Used by batch_submit.sh."
-    echo "  -t  With -p: also check the settings needed to reply to tickets."
+    echo "  -t  With -p: also check the settings needed to reply to tickets (with -v: only"
+    echo "      those needed to read the ticket)."
     echo ""
     echo "Prerequisites: s3cmd, vault (logged in), kubectl, bpctl, xmllint, crypt4gh, jq, KUBECONFIG, ACCESS_TOKEN."
     echo "Missing ~/.sda/s3cmd-bp-master-inbox.conf and TICKET_API_KEY are fetched from vault."
@@ -45,8 +54,10 @@ MAIL_UPLOADER=""
 CONVERSATION_ID=""
 CHECK_ONLY=0
 NEED_TICKET=0
+DRY_RUN=0
+FORCE=0
 
-while getopts ":d:n:m:c:pth" opt; do
+while getopts ":d:n:m:c:pthvf" opt; do
     case "${opt}" in
         d) DATASET_FOLDER="${OPTARG}" ;;
         n) MAIL_UPLOADER_NAME="${OPTARG}" ;;
@@ -54,6 +65,8 @@ while getopts ":d:n:m:c:pth" opt; do
         c) CONVERSATION_ID="${OPTARG}" ;;
         p) CHECK_ONLY=1 ;;
         t) NEED_TICKET=1 ;;
+        v) DRY_RUN=1 ;;
+        f) FORCE=1 ;;
         h) usage ;;
         :)
             echo "[-] Error: Option -${OPTARG} requires an argument." >&2
@@ -210,7 +223,10 @@ if [[ $NEED_TICKET -eq 1 ]]; then
         echo "[-] Error: python3 is required to reply to tickets." >&2
         reply_ok=0
     fi
-    for v in TICKET_MAILBOX_ID TICKET_USER_ID; do
+    # Reading the ticket needs only the API key; replying also needs the mailbox and the user
+    ticket_vars=(TICKET_MAILBOX_ID TICKET_USER_ID)
+    [[ $DRY_RUN -eq 1 ]] && ticket_vars=()
+    for v in ${ticket_vars[@]+"${ticket_vars[@]}"}; do
         if ! [[ "${!v:-}" =~ ^[0-9]+$ ]]; then
             echo "[-] Error: ${v} must be set to a number (export it; TICKET_USER_ID is your agent id, the number in https://tickets.nbis.se/users/profile/<id>)." >&2
             reply_ok=0
@@ -224,6 +240,16 @@ fi
 if [[ $CHECK_ONLY -eq 1 ]]; then
     echo "[+] All prerequisites are met."
     exit 0
+fi
+
+# Never submit a dataset twice: a second run would give it a second dataset id
+if [[ $DRY_RUN -eq 0 && $FORCE -eq 0 ]]; then
+    for id_file in dataset_id.txt bak/dataset_id.txt; do
+        if [[ -s "$id_file" ]]; then
+            echo "[-] Error: ${DATASET_FOLDER} was already submitted (dataset id $(tr -d '\r\n' < "$id_file") in ${PWD}/${id_file}). Not submitting again; use -f (batch_submit.sh --force) only if you are sure." >&2
+            exit 1
+        fi
+    done
 fi
 
 # Uploader's name and email: from the customer of the conversation, unless given with -n/-m.
@@ -263,8 +289,9 @@ send_validation_reply() {
     printf '<p>Dear %s,</p>\n<p>We are pleased to inform you that your submission in the folder <b>%s</b> has successfully passed validation.<br>\nWe will now proceed with the ingestion process and will update you once it is complete.<br>\nPlease let us know if you have any questions in the meantime.</p>\n<p>Best regards,</p>\n<p>BP-Ops Team</p>\n' \
         "$name" "$folder" > "$body_file"
     rc=0
-    python3 "$SEND_EMAIL_SCRIPT" --reply-to "$CONVERSATION_ID" --body-file "$body_file" --html \
-        --tag "$VALIDATION_TAG" --send < /dev/null || rc=$?
+    # To the uploader used for the submission: the ticket's customer, or the email given with -m
+    python3 "$SEND_EMAIL_SCRIPT" --reply-to "$CONVERSATION_ID" --to "$MAIL_UPLOADER" \
+        --body-file "$body_file" --html --tag "$VALIDATION_TAG" --send < /dev/null || rc=$?
     rm -f "$body_file"
     return $rc
 }
@@ -282,12 +309,15 @@ bash "$SCRIPT_PATH/get_inbox_filelist.sh" -t bp-prod -o .. -a 86400
 # ------------------------------------------------------------------------------
 # Extract USER_ID
 # ------------------------------------------------------------------------------
-USER_ID=$(grep "$DATASET_FOLDER" "$S3_LIST_FILE" | head -n 1 | awk '{print $NF}' | awk -F'/' '{print $4}' | sed 's/_lifescience-ri.eu/@lifescience-ri.eu/g' || true)
-
-if [[ -z "$USER_ID" ]]; then
-    echo "[-] Error: Could not determine USER_ID for ${DATASET_FOLDER} from ${S3_LIST_FILE}." >&2
+# Exact folder name only (s3://BUCKET/USER/DATASET_FOLDER/...): DATASET_AAA must not
+# match DATASET_AAAB, and exactly one user may have the folder
+inbox_users=$(awk -v d="$DATASET_FOLDER" '{n = split($NF, p, "/"); if (n >= 5 && p[5] == d) print p[4]}' "$S3_LIST_FILE" | sort -u)
+nr_users=$(printf '%s' "$inbox_users" | grep -c . || true)
+if [[ $nr_users -ne 1 ]]; then
+    echo "[-] Error: expected one inbox user with the folder ${DATASET_FOLDER} in ${S3_LIST_FILE}, found ${nr_users}${inbox_users:+: $(echo $inbox_users)}." >&2
     exit 1
 fi
+USER_ID="${inbox_users/_lifescience-ri.eu/@lifescience-ri.eu}"
 
 echo "[+] Retrieved USER_ID: ${USER_ID}"
 
@@ -319,17 +349,23 @@ if ! echo "$DRY_RUN_OUTPUT" | grep -q "All checks passed"; then
     exit 1
 fi
 
+if [[ $DRY_RUN -eq 1 ]]; then
+    echo "[+] Dry run: ${DATASET_FOLDER} passed validation. Nothing was submitted and no reply was sent."
+    exit 0
+fi
+
 # ------------------------------------------------------------------------------
 # Step 3: Backup XML/XSD Folders & Execute Final Submission
 # ------------------------------------------------------------------------------
 echo "[+] Dry-run passed. Backing up xml-files and xsd-files..."
 mkdir -p bak
-if [[ -d "xml-files" ]]; then
-    mv xml-files bak/
-fi
-if [[ -d "xsd-files" ]]; then
-    mv xsd-files bak/
-fi
+# An earlier run (e.g. before --force) may have left a backup: replace it
+for d in xml-files xsd-files; do
+    if [[ -d "$d" ]]; then
+        rm -rf "bak/$d"
+        mv "$d" bak/
+    fi
+done
 
 echo "[+] Executing production submission..."
 SUBMIT_OUTPUT_FILE="submit_production.out"
@@ -404,7 +440,7 @@ else
 fi
 
 # Write summary file
-INFO_FILE="${DATASET_FOLDER}.info.conf"
+INFO_FILE="${DATASET_FOLDER}.info.env"
 cat << EOF > "$INFO_FILE"
 export DATASET_FOLDER=${DATASET_FOLDER}
 export USER_ID=${USER_ID}

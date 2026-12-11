@@ -55,21 +55,34 @@ dataset stops before anything is submitted. Each dataset's log shows the name an
 used (`[+] Uploader: ...`).
 
 Give the last two only when the ticket's customer is not the uploader, or the name in
-the ticket is still wrong after the clean-up. Leave a field empty to keep the value from the ticket, e.g.
-`DATASET_CCCCCCC|891||Correct Name`.
+the ticket is still wrong after the clean-up. Each of them is optional on its own: an
+empty field keeps the value from the ticket. For example, `DATASET_CCCCCCC|891||Correct Name`
+keeps the email from ticket 891 and replaces only the name.
+
+A ticket id is required for every row, since the reply goes to that ticket. To submit a
+dataset without a ticket, run `submit_dataset.sh` by hand with `-n` and `-m`, see
+[Run one dataset](#run-one-dataset).
 
 ### 3. Run it
 
-Use an empty working directory:
+Use an empty working directory, and write the list file there:
 
 ```bash
 mkdir -p ~/submissions/2026-11-09 && cd ~/submissions/2026-11-09
-/path/to/sda-bpctl/batch-submit/batch_submit.sh list.txt
+cat << 'EOF' > list.txt
+DATASET_AAAAAAA|889
+EOF
+/path/to/sda-bpctl/batch-submit/batch_submit.sh --dry-run list.txt   # validate only
+/path/to/sda-bpctl/batch-submit/batch_submit.sh list.txt             # submit and reply
 ```
+
+`--dry-run` only validates each dataset (it reads the uploader from the ticket and runs
+the validator with `--dry-run`): nothing is submitted and no reply is sent. It does not
+need `TICKET_USER_ID`.
 
 Each dataset gets a subfolder (`./DATASET_AAAAAAA/`) with the full output in
 `submit_dataset.log`. At the end, a summary lists what succeeded, failed, was replied to,
-or was submitted but not replied to.
+or was submitted but not replied to. All files in the subfolders are readable by you only.
 
 ### 4. Check the result
 
@@ -85,22 +98,46 @@ submission: `dataset_id.txt` is missing, there is no `VALIDATION SUCCESSFUL`, th
 ingestion job was not applied, or `sed` reported errors. Its output is kept in
 `DATASET_X/submit_production.out`.
 
-`batch_submit.sh` exits 1 if any dataset failed, was not confirmed or any reply failed. Finished datasets
-are not skipped on a second run: remove them from the list file first.
+`batch_submit.sh` exits 1 if any dataset failed, was not confirmed or any reply failed.
+
+A dataset is never submitted twice: if its folder already has a `dataset_id.txt` (from an
+earlier submission, including one that ended with exit code 3 or 4), it is refused with
+exit code 1. Use `batch_submit.sh --force list.txt` only if you are sure it must be
+submitted again; it then gets a new dataset id.
+
+### 5. Clean up after the ingestion
+
+The dataset folders keep what is needed to resubmit a failed ingestion: `config.yaml`
+and the rendered k8s job files (they contain the access token) and the decrypted
+metadata (`xml-files/`, `bak/`, `data/xml/`). Once the ingestion is complete, delete them
+from the same working directory:
+
+```bash
+/path/to/sda-bpctl/batch-submit/cleanup_datasets.sh list.txt
+```
+
+It lists what it will delete and asks first (`--yes` to skip the question). Datasets
+whose ingestion job is not complete, or cannot be checked with `kubectl`, are skipped
+unless you add `--force`. The log, the file list, the info file and `dataset_id.txt` are
+kept.
 
 ## What happens for each dataset
 
 1. The uploader's email and name are read from the ticket (unless given in the list).
    If the ticket cannot be read, nothing is submitted.
 2. The inbox listing is refreshed if it is older than a day (`bpprod-inbox-all.s3.txt` in
-   the working directory), and the uploader's folder is found in it.
+   the working directory), and the uploader's folder is found in it. The folder name must
+   match exactly, and only one inbox user may have it.
 3. The dataset's file list is written.
 4. **Dry-run validation.** The dataset is submitted only if the validator reports
-   `All checks passed`. Otherwise it stops here and nothing is submitted.
+   `All checks passed`. Otherwise it stops here and nothing is submitted. With
+   `--dry-run` it always stops here.
 5. `xml-files` and `xsd-files` are moved to `bak/` and the dataset is submitted to production.
-6. A reply is sent to the uploader, the ticket gets the tag
+6. A reply is sent to the uploader (the email given in the list, else the ticket's
+   customer), the ticket gets the tag
    `validation successful`, and it is assigned to `TICKET_USER_ID`.
-7. `<DATASET_FOLDER>.info.conf` is written (dataset id, uploader, organisation).
+7. `<DATASET_FOLDER>.info.env` is written: `export` lines with the dataset id, user,
+   uploader and organisation, to `source` in later steps.
 
 The reply is sent only after the submission, and the settings for it are checked
 **before** anything is submitted.
@@ -114,8 +151,9 @@ mkdir DATASET_AAAAAAA && cd DATASET_AAAAAAA        # the folder name must match 
 ```
 
 `-n NAME` and `-m EMAIL` replace the name and email from the ticket. Without a ticket,
-give `-n` and `-m` instead of `-c`; then no reply is sent. The script refuses to run if the directory name differs from the
-dataset folder. `submit_dataset.sh -p` only runs the prerequisite checks (add `-t` to
+give `-n` and `-m` instead of `-c`; then no reply is sent. `-v` only validates (dry run)
+and `-f` submits a folder that already has a `dataset_id.txt`. The script refuses to run
+if the directory name differs from the dataset folder. `submit_dataset.sh -p` only runs the prerequisite checks (add `-t` to
 check the ticket settings too).
 
 ## Credentials
@@ -137,7 +175,6 @@ Optional settings: `TICKET_MAILBOX_ID` (default `2`), `TICKET_URL` (default
 ## Troubleshooting
 
 - **An exported `WORKDIR`** is ignored: the validator always works in the dataset folder.
-
 - **`You must log in to https://vault.nbis.se`**: run `vault login` again.
 - **`kubectl get ns` failed**: the kubeconfig is expired or the cluster is unreachable
   (VPN?). Create a fresh kubeconfig.
@@ -150,10 +187,15 @@ Optional settings: `TICKET_MAILBOX_ID` (default `2`), `TICKET_URL` (default
   (`DATASET|email|name|id`). Use `DATASET|id`.
 - **`could not read TICKET_API_KEY from vault`**: your vault policy may not allow
   `bp-secrets/bp-tickets`. Export `TICKET_API_KEY` yourself.
-- **`Could not determine USER_ID`**: the folder is not in the inbox listing. Delete
-  `bpprod-inbox-all.s3.txt` to get a new listing and check the folder name.
+- **`expected one inbox user with the folder ..., found 0`**: the folder is not in the
+  inbox listing. Delete `bpprod-inbox-all.s3.txt` to get a new listing and check the
+  folder name. **`found 2`** (or more): several users have a folder with this name; run
+  `submit_dataset.sh` by hand for the right one, or ask the uploader to rename it.
+- **`... was already submitted (dataset id ...)`**: the folder has a `dataset_id.txt`.
+  Check the ingestion first; use `--force` only to submit it again on purpose.
 - **`Current directory ... does not match requested DATASET_FOLDER`**: only when running
-  `submit_dataset.sh` by hand. `batch_submit.sh` does it for you.
+  `submit_dataset.sh` by hand: it must be run from inside a folder named like the dataset.
+  `batch_submit.sh` creates `./DATASET_FOLDER` and runs it from there for you.
 
 ## Files in this folder
 
@@ -161,6 +203,7 @@ Optional settings: `TICKET_MAILBOX_ID` (default `2`), `TICKET_URL` (default
 |---|---|
 | `batch_submit.sh` | Reads the list file and runs `submit_dataset.sh` for each dataset |
 | `submit_dataset.sh` | Checks, validates and submits one dataset, then replies to the ticket |
+| `cleanup_datasets.sh` | Deletes the token and decrypted metadata from the dataset folders after the ingestion |
 | `setup_credentials.sh` | Creates the missing s3cmd config from vault |
 | `get_inbox_filelist.sh` | Writes the S3 listing of the inbox (cached for a day) |
 | `get_filelist_for_datasetfolder.sh` | Writes the file list of one dataset folder |
