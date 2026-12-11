@@ -151,11 +151,11 @@ Will try to read from `<DATASET_FOLDER>-fileIDs.txt` to identify the files to be
 
 Will send email notifications about dataset finalization to a fixed list of parties with information and attachments specifically for each.
 
-`bigpicture submission`: recieves a mail about dataset creation and attachments with `dataset.txt` and `policy.txt`
+`bigpicture submission`: receives a mail about dataset creation and attachments with `dataset.txt` and `policy.txt`
 
-`REMS` (Jarno Laitinen, CSC): recieves a mail about dataset creation, asking for a REMS entry, with attachments `rems.txt`, `dataset.txt` and `policy.txt`
+`REMS` (Jarno Laitinen, CSC): receives a mail about dataset creation, asking for a REMS entry, with attachments `rems.txt`, `dataset.txt` and `policy.txt`
 
-`uploader`: recieves a mail confirming the creation of the dataset is completed with attachments `<datasetFolder>-stableIDs.txt`
+`uploader`: receives a mail confirming the creation of the dataset is completed with attachments `<datasetFolder>-stableIDs.txt`
 
 Attachements such as `rems.txt`, `dataset.txt` and `policy.txt` needs to be available under `--data-directory` when running as a job. During the job process it will produce  a `<datasetFolder>-stableIDs.txt` and include it. If running the mail as a standalone command the `<datasetFolder>-stableIDs.txt` also needs to be available under `--data-directory`. With `--dry-run`, the mails are rendered and their attachments checked, but nothing is sent. See [sending the notification mails manually](#sending-the-notification-mails-manually).
 
