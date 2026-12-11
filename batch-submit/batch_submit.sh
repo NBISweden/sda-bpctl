@@ -14,7 +14,12 @@ umask 077
 # Usage / Help Function
 # ------------------------------------------------------------------------------
 usage() {
-    echo "Usage: $0 LIST_FILE"
+    echo "Usage: $0 [--dry-run] [--force] LIST_FILE"
+    echo ""
+    echo "  --dry-run  Only validate each dataset: read the uploader from the ticket and run the"
+    echo "             validator with --dry-run. Nothing is submitted and no reply is sent."
+    echo "  --force    Also submit datasets whose folder already has a dataset_id.txt (submitted"
+    echo "             before). Without it they are refused, so they never get a second id."
     echo ""
     echo "  LIST_FILE  File with one dataset per line, '|' delimited:"
     echo "             DATASET_FOLDER|CONVERSATION_ID[|MAIL_UPLOADER|MAIL_UPLOADER_NAME]"
@@ -44,11 +49,26 @@ usage() {
     exit 1
 }
 
-if [[ $# -ne 1 || "$1" == "-h" || "$1" == "--help" ]]; then
-    usage
-fi
+DRY_RUN=0
+FORCE=0
+LIST_FILE=""
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) DRY_RUN=1 ;;
+        --force) FORCE=1 ;;
+        -h|--help) usage ;;
+        -*) echo "[-] Error: unknown option '$arg'." >&2; usage ;;
+        *)
+            if [[ -n "$LIST_FILE" ]]; then
+                echo "[-] Error: give only one LIST_FILE." >&2
+                usage
+            fi
+            LIST_FILE="$arg"
+            ;;
+    esac
+done
+[[ -n "$LIST_FILE" ]] || usage
 
-LIST_FILE="$1"
 if [[ ! -f "$LIST_FILE" ]]; then
     echo "[-] Error: List file '$LIST_FILE' not found." >&2
     exit 1
@@ -66,6 +86,15 @@ fi
 # credentials; missing credential files are created from vault)
 # Every row has a conversation id, so the ticket settings are always checked
 precheck_args=(-p -t)
+mode_args=()
+if [[ $DRY_RUN -eq 1 ]]; then
+    mode_args+=(-v)
+    precheck_args+=(-v)
+    echo "[batch] DRY RUN: datasets are only validated; nothing is submitted, no reply is sent."
+fi
+if [[ $FORCE -eq 1 ]]; then
+    mode_args+=(-f)
+fi
 echo "[batch] Checking prerequisites..."
 if ! bash "$SUBMIT_SCRIPT" "${precheck_args[@]}" < /dev/null; then
     echo "[-] Error: prerequisites are not met. Nothing was submitted." >&2
@@ -119,13 +148,17 @@ while IFS='|' read -r DATASET_FOLDER CONVERSATION_ID MAIL_UPLOADER MAIL_UPLOADER
     fi
 
     echo "=========================================================================="
-    echo " [batch] Submitting ${DATASET_FOLDER} (conversation #${CONVERSATION_ID})"
+    if [[ $DRY_RUN -eq 1 ]]; then
+        echo " [batch] Validating (dry run) ${DATASET_FOLDER} (conversation #${CONVERSATION_ID})"
+    else
+        echo " [batch] Submitting ${DATASET_FOLDER} (conversation #${CONVERSATION_ID})"
+    fi
     echo "=========================================================================="
 
     mkdir -p "${WORK_DIR}/${DATASET_FOLDER}"
     LOG_FILE="${WORK_DIR}/${DATASET_FOLDER}/submit_dataset.log"
 
-    submit_args=(-d "$DATASET_FOLDER" -c "$CONVERSATION_ID")
+    submit_args=(-d "$DATASET_FOLDER" -c "$CONVERSATION_ID" ${mode_args[@]+"${mode_args[@]}"})
     if [[ -n "$MAIL_UPLOADER" ]]; then
         submit_args+=(-m "$MAIL_UPLOADER")
     fi
@@ -140,7 +173,10 @@ while IFS='|' read -r DATASET_FOLDER CONVERSATION_ID MAIL_UPLOADER MAIL_UPLOADER
     ) < /dev/null 2>&1 | tee "$LOG_FILE"
     rc=${PIPESTATUS[0]}
 
-    if [[ $rc -eq 0 ]]; then
+    if [[ $rc -eq 0 && $DRY_RUN -eq 1 ]]; then
+        echo "[+] ${DATASET_FOLDER}: passed validation (dry run)."
+        SUCCEEDED+=("${DATASET_FOLDER}")
+    elif [[ $rc -eq 0 ]]; then
         echo "[+] ${DATASET_FOLDER}: submitted successfully."
         SUCCEEDED+=("${DATASET_FOLDER}")
         REPLIED+=("${DATASET_FOLDER} (conversation #${CONVERSATION_ID})")
@@ -163,9 +199,15 @@ done 3< "$LIST_FILE"
 # ------------------------------------------------------------------------------
 echo ""
 echo "=========================================================================="
-echo " Batch submission summary"
-echo "=========================================================================="
-echo "Succeeded (${#SUCCEEDED[@]}):"
+if [[ $DRY_RUN -eq 1 ]]; then
+    echo " Batch DRY RUN summary (nothing was submitted, no reply was sent)"
+    echo "=========================================================================="
+    echo "Passed validation (${#SUCCEEDED[@]}):"
+else
+    echo " Batch submission summary"
+    echo "=========================================================================="
+    echo "Succeeded (${#SUCCEEDED[@]}):"
+fi
 for ds in ${SUCCEEDED[@]+"${SUCCEEDED[@]}"}; do
     echo "    + $ds"
 done

@@ -91,9 +91,10 @@ else
 fi
 
 if [ -z "$user_underscore" ]; then
-    s3cmd -c "$s3cmdFile" ls "s3://$bucket" --recursive | grep "$dataset_folder" > "$dataset_folder.filelist.txt"
+    s3cmd -c "$s3cmdFile" ls "s3://$bucket" --recursive | grep -F "/$dataset_folder/" > "$dataset_folder.filelist.txt"
 else
-    s3cmd -c "$s3cmdFile" ls "s3://$bucket/$user_underscore/$dataset_folder" --recursive > "$dataset_folder.filelist.txt"
+    # Trailing slash: without it, DATASET_AAA would also list DATASET_AAAB
+    s3cmd -c "$s3cmdFile" ls "s3://$bucket/$user_underscore/$dataset_folder/" --recursive > "$dataset_folder.filelist.txt"
 fi
 
 wc -l "$dataset_folder.filelist.txt" | awk '{print "Number of files: " $1}'
