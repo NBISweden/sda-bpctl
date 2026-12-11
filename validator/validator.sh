@@ -93,12 +93,17 @@ fi
 # OS-specific configurations
 if [[ "$OSTYPE" == "darwin"* ]]; then
     NUMFMT="gnumfmt"
-    sed_i() { sed -i '' "$@"; }
-    sed_i_bak() { sed -i '.bak' "$@"; }
 else
     NUMFMT="numfmt"
+fi
+# In-place sed: GNU sed (also on macOS when installed with Homebrew and first in PATH)
+# takes -i without a separate argument; BSD sed needs one.
+if sed --version >/dev/null 2>&1; then
     sed_i() { sed -i "$@"; }
     sed_i_bak() { sed -i.bak "$@"; }
+else
+    sed_i() { sed -i '' "$@"; }
+    sed_i_bak() { sed -i '.bak' "$@"; }
 fi
 
 if [ ! "$(command -v "$NUMFMT")" ];then
@@ -1016,6 +1021,11 @@ function modify_dataset {
     else
         sed_i_bak -E "s/(<DATASET[^>]* alias=\"[^\"]*\")/\1 accession=\"$dataset_id\"/g" "$WORKDIR/xml-files/dataset.xml"
     fi
+    # Never upload a dataset.xml without the accession
+    if ! grep -q "accession=\"$dataset_id\"" "$WORKDIR/xml-files/dataset.xml"; then
+        cecho red "ERROR: could not add accession=\"$dataset_id\" to dataset.xml. Nothing was uploaded."
+        exit 1
+    fi
 
     curl https://raw.githubusercontent.com/NBISweden/EGA-SE-user-docs/main/crypt4gh_bp_key.pub -o "$WORKDIR/bp_key.pub"
 
@@ -1162,6 +1172,15 @@ sed_i "s|CLIENT_ACCESS_TOKEN:.*|CLIENT_ACCESS_TOKEN: \"$ACCESS_TOKEN\"|" "$WORKD
 sed_i "s|MAIL_UPLOADER:.*|MAIL_UPLOADER: \"$EMAIL\"|" "$WORKDIR/config.yaml"
 sed_i "s|MAIL_UPLOADER_NAME:.*|MAIL_UPLOADER_NAME: \"$NAME\"|" "$WORKDIR/config.yaml"
 sed_i "s|MAIL_UPLOADER_ORGANIZATION_NAME:.*|MAIL_UPLOADER_ORGANIZATION_NAME: \"$ORG_NAME\"|" "$WORKDIR/config.yaml"
+
+# Never start the ingestion job with values left over from config.yaml.example
+for key_value in "USER_ID: \"${user//_/@}\"" "DATASET_ID: \"$dataset_id\"" "DATASET_FOLDER: \"$dataset\"" \
+        "MAIL_UPLOADER: \"$EMAIL\"" "MAIL_UPLOADER_NAME: \"$NAME\""; do
+    if ! grep -qF "$key_value" "$WORKDIR/config.yaml"; then
+        cecho red "ERROR: config.yaml was not filled in (missing ${key_value%%:*}). The ingestion job was NOT started."
+        exit 1
+    fi
+done
 
 pushd "$WORKDIR" > /dev/null || exit
 bpctl render -x
