@@ -159,6 +159,8 @@ Will send email notifications about dataset finalization to a fixed list of part
 
 Attachements such as `rems.txt`, `dataset.txt` and `policy.txt` needs to be available under `--data-directory` when running as a job. During the job process it will produce  a `<datasetFolder>-stableIDs.txt` and include it. If running the mail as a standalone command the `<datasetFolder>-stableIDs.txt` also needs to be available under `--data-directory`. With `--dry-run`, the mails are rendered and their attachments checked, but nothing is sent. See [sending the notification mails manually](#sending-the-notification-mails-manually).
 
+The SMTP timeout is one minute to allow more time for large attachments. SMTP server message-size limits still apply.
+
 ### render
 
 ```bash
