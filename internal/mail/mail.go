@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/NBISweden/sda-bpctl/cmd"
 	"github.com/NBISweden/sda-bpctl/internal/config"
@@ -16,6 +17,9 @@ import (
 
 //go:embed templates/*.html
 var templateFS embed.FS
+
+const smtpTimeout = 1 * time.Minute
+
 var dryRun bool
 var configPath string
 var DataDirectory string
@@ -178,7 +182,7 @@ func (mail *Mail) send(subject, message, receiver string, attachments, ccs []str
 		m.AttachFile(file)
 	}
 
-	client, err := gomail.NewClient(mail.smtpHost, gomail.WithPort(mail.smtpPort), gomail.WithSMTPAuth(gomail.SMTPAuthPlain), gomail.WithUsername(mail.email), gomail.WithPassword(mail.password))
+	client, err := gomail.NewClient(mail.smtpHost, gomail.WithPort(mail.smtpPort), gomail.WithSMTPAuth(gomail.SMTPAuthPlain), gomail.WithUsername(mail.email), gomail.WithPassword(mail.password), gomail.WithTimeout(smtpTimeout))
 	if err != nil {
 		return err
 	}
