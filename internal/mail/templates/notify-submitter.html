@@ -23,6 +23,16 @@
       Feel free to reach out if you have any questions.
     </p>
 
+    {{- if .Resend }}
+
+    <p>
+      <strong>Please note:</strong> you may already have received an ingestion completion email for this dataset.
+      During a routine check of the archive we found that the dataset had not been fully ingested at that time.
+      This has now been fixed and the dataset is complete. Please regard this email and its attachments as the
+      correct and up-to-date version.
+    </p>
+    {{- end }}
+
     <p>
       Best regards,<br>
       <em>BP-Ops Team</em>

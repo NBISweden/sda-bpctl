@@ -159,6 +159,14 @@ Will send email notifications about dataset finalization to a fixed list of part
 
 Attachements such as `rems.txt`, `dataset.txt` and `policy.txt` needs to be available under `--data-directory` when running as a job. During the job process it will produce  a `<datasetFolder>-stableIDs.txt` and include it. If running the mail as a standalone command the `<datasetFolder>-stableIDs.txt` also needs to be available under `--data-directory`. With `--dry-run`, the mails are rendered and their attachments checked, but nothing is sent. See [sending the notification mails manually](#sending-the-notification-mails-manually).
 
+Flags for sending the mails by hand:
+
+- `--resend`: for a dataset that was fixed after its first notification. Every subject starts with `Updated: `, and each mail ends with a note that the recipient may have received an ingestion email for this dataset before, that a routine archive check found it incomplete and that it has been fixed, so this mail and its attachments are the ones to use. The job never sets it.
+- `--save-rendered DIR`: write each mail, with its receiver, subject and attachments in a comment at the top, to `DIR/<recipient>.html`. Works with `--dry-run`, so the mails can be read before they are sent.
+- `--recipients LIST`: send only some of the mails, e.g. `--recipients REMS,Submitter` to finish a run that failed after the first mail. The names are `BigPicture`, `REMS` and `Submitter`; they are always sent in that order. Each mail that went out is logged as `mail sent`.
+
+To re-send the mails of several fixed datasets, use [`batch-submit/resend_mails.sh`](batch-submit/README.md#re-send-the-notification-mails-of-fixed-datasets).
+
 ### render
 
 ```bash
