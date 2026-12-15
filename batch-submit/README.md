@@ -197,6 +197,46 @@ Optional settings: `TICKET_MAILBOX_ID` (default `2`), `TICKET_URL` (default
   `submit_dataset.sh` by hand: it must be run from inside a folder named like the dataset.
   `batch_submit.sh` creates `./DATASET_FOLDER` and runs it from there for you.
 
+## Re-send the notification mails of fixed datasets
+
+`resend_mails.sh` sends the three ingestion mails again (BigPicture submission, REMS
+and the uploader) for datasets that were incomplete when the first mails went out and
+have been fixed since. It runs `bpctl mail --resend`, so every subject starts with
+`Updated: ` and each mail says that it replaces the earlier one. bpctl must be built
+from a version with `mail --resend`.
+
+The list file has one dataset per line: the folder, its accession and the ticket, or the
+uploader's email and name when there is no ticket:
+
+```
+DATASET_AAAAAAA|aa-Dataset-abc123-def456|889
+DATASET_BBBBBBB|aa-Dataset-ghi789-jkl012||jane.doe@example.org|Jane Doe
+```
+
+For each dataset it rebuilds what `bpctl mail` needs in `<OUTDIR>/<DATASET_FOLDER>/`, from
+the same sources as the original submission:
+
+- `data/<DATASET_FOLDER>-stableIDs.txt`: every file mapped to the dataset (database)
+- `data/xml/dataset.txt` and `policy.txt`: `METADATA/dataset.xml` and `policy.xml` from
+  the archive, with `retrieve_c4ghfile_using_fileid.sh` from my-sda-tools (`-tools DIR`)
+- `data/xml/rems.txt`: `PRIVATE/rems.xml` from the private metadata bucket
+- the organisation name from `PRIVATE/organisation.xml`
+- `config.yaml` with the dataset and uploader values (no token)
+
+Without `--send` it stops after `bpctl mail --resend --dry-run`, which renders the mails
+to `rendered/*.html` and checks the attachments. Read those, then send:
+
+```bash
+./resend_mails.sh -l resend.txt -o resend_mails -bpctl ~/bin/bpctl-resend -tools ~/my-sda-tools/scripts
+./resend_mails.sh -l resend.txt -o resend_mails -bpctl ~/bin/bpctl-resend -tools ~/my-sda-tools/scripts --send
+```
+
+`--send` asks once (type `send`; `-y` skips the question). Each dataset whose three mails
+went out gets `sent.ok`, and later runs skip it, so a dataset is never mailed twice. If
+sending stops partway, the script prints which mails went out and the
+`bpctl mail --recipients ...` command that sends the rest. Copies of all mails are in
+the sender's mailbox (BCC).
+
 ## Files in this folder
 
 | File | Purpose |
@@ -209,3 +249,4 @@ Optional settings: `TICKET_MAILBOX_ID` (default `2`), `TICKET_URL` (default
 | `get_filelist_for_datasetfolder.sh` | Writes the file list of one dataset folder |
 | `send_email_through_bptickets.py` | Sends the reply; also usable alone, see [README_send_email.md](README_send_email.md) |
 | `example_email.yaml` | Example config for `send_email_through_bptickets.py` |
+| `resend_mails.sh` | Re-sends the ingestion mails of fixed datasets, see [above](#re-send-the-notification-mails-of-fixed-datasets) |
