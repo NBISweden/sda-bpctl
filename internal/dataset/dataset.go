@@ -42,37 +42,17 @@ var datasetCmd = &cobra.Command{
 			return err
 		}
 
-		var files []models.FileInfo
-
-		files, err = api.GetUsersDatasetFiles()
-		if err != nil {
-			return err
-		}
-
-		if !dryRun {
-			err := createStableIDsFile(datasetFolder, files)
+		if dryRun {
+			files, err := api.GetFilesWithStatus("ready")
 			if err != nil {
 				return err
 			}
-		}
-
-		fileIDsList, err := api.GetFilesWithStatus("ready")
-		if err != nil {
-			return err
-		}
-
-		slog.Info("number of files included in dataset", "nr_files", (len(fileIDsList)))
-		if dryRun {
+			slog.Info("number of files included in dataset", "nr_files", len(files))
 			slog.Info("dry run enabled, no dataset will be created")
 			return nil
 		}
 
-		err = createDataset(api, datasetID, userID, fileIDsList)
-		if err != nil {
-			return err
-		}
-
-		return nil
+		return Run(api, datasetFolder, datasetID, userID)
 	},
 }
 
