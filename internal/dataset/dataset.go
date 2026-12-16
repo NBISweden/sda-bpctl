@@ -81,6 +81,10 @@ func Run(api *client.Client, datasetFolder string, datasetID string, userID stri
 		return err
 	}
 
+	if len(files) == 0 {
+		return fmt.Errorf("no files with status ready in %s, nothing to add to dataset %s", datasetFolder, datasetID)
+	}
+
 	err = createStableIDsFile(datasetFolder, files)
 	if err != nil {
 		return err
@@ -164,7 +168,10 @@ func sendInChunks(fileIDsList []string, api client.APIClient, datasetID string, 
 func createStableIDsFile(datasetFolder string, files []models.FileInfo) error {
 	filePath := helpers.GetStableIDsPath(DataDirectory, datasetFolder)
 	if _, err := os.Stat(filePath); err == nil {
-		return err
+		// Not overwritten: files already mapped to a dataset are no longer
+		// listed by the API, so a re-run would drop them from the list.
+		slog.Warn("stable IDs file already exists and was not updated, it may be outdated or incomplete", "filePath", filePath)
+		return nil
 	} else if !os.IsNotExist(err) {
 		return err
 	}
