@@ -141,7 +141,11 @@ Will create a file called `<DATASET_FOLDER>-fileIDs.txt` in the `--data-director
 
 The dataset command will retrieve a list of accessionIDs and send a request to the sda api `POST /dataset`
 
-Will try to read from `<DATASET_FOLDER>-fileIDs.txt` to identify the files to be included in a dataset. If the file cannot be found it will make a call to `GET /user/files?path_prefix=<DATASET_FOLDER>` to find them and send a request to `POST /dataset/create` with the files.
+The files are those under `DATASET_FOLDER` with status `ready`, except files under `PRIVATE` and `LANDING_PAGE`. The command fails if there are none.
+
+It also writes `<DATASET_FOLDER>-stableIDs.txt` in the `--data-directory` directory, with one `<stable ID> <inbox path>` line per file added to the dataset. An existing file is kept as it is and a warning is logged: files that are already part of a dataset are no longer listed by the API, so it can not be rebuilt this way. See [sending the notification mails manually](#sending-the-notification-mails-manually) for how to rebuild it from the database.
+
+With `--dry-run` it only logs the number of files; no file is written and no dataset is created.
 
 ### mail
 

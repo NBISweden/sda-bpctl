@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,56 +123,122 @@ func TestDataset(t *testing.T) {
 	})
 }
 
-// The stable IDs file is mailed to the uploader, so the standalone dataset
-// command must only list the files it adds to the dataset, not PRIVATE,
-// LANDING_PAGE or files that are not ready.
-func TestDatasetCommandStableIDsFile(t *testing.T) {
+// setupDatasetCommand points the dataset command at a mock API that lists files,
+// and returns the path of the stable IDs file and the dataset/create payloads.
+func setupDatasetCommand(t *testing.T, files []models.FileInfo) (stableIDsPath string, created *[]Payload) {
+	t.Helper()
 	const datasetFolder = "DATASET_TEST"
 
-	var created Payload
+	created = &[]Payload{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			if err := json.NewDecoder(r.Body).Decode(&created); err != nil {
+			var payload Payload
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 				t.Errorf("could not decode dataset/create payload: %v", err)
 			}
+			*created = append(*created, payload)
 			return
-		}
-		files := []models.FileInfo{
-			{InboxPath: datasetFolder + "/IMAGES/file1.c4gh", Status: "ready", AccessionID: "aa-File-1"},
-			{InboxPath: datasetFolder + "/IMAGES/file2.c4gh", Status: "verified"},
-			{InboxPath: datasetFolder + "/PRIVATE/rems.xml.c4gh", Status: "uploaded"},
-			{InboxPath: datasetFolder + "/PRIVATE/organisation.xml.c4gh", Status: "ready", AccessionID: "aa-File-private"},
-			{InboxPath: datasetFolder + "/LANDING_PAGE/landing_page.xml.c4gh", Status: "uploaded"},
 		}
 		if err := json.NewEncoder(w).Encode(files); err != nil {
 			t.Errorf("could not encode files: %v", err)
 		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
-	config := fmt.Sprintf("CLIENT_API_HOST: %s\nCLIENT_ACCESS_TOKEN: token\nDATASET_FOLDER: %s\nDATASET_ID: aa-Dataset-test\nUSER_ID: testuser\n", srv.URL, datasetFolder)
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Environment variables take priority over the config file, so set all of
+	// them here: the test must never reach an API configured in the shell.
+	t.Setenv("CLIENT_API_HOST", srv.URL)
+	t.Setenv("CLIENT_ACCESS_TOKEN", "token")
+	t.Setenv("SSL_CA_CERT", "")
+	t.Setenv("DATASET_FOLDER", datasetFolder)
+	t.Setenv("DATASET_ID", "aa-Dataset-test")
+	t.Setenv("USER_ID", "testuser")
+	t.Setenv("JOB_TIMEOUT", "2")
+	t.Setenv("JOB_POLL_RATE", "1")
 
 	oldConfigPath, oldDataDirectory, oldDryRun := configPath, DataDirectory, dryRun
 	t.Cleanup(func() { configPath, DataDirectory, dryRun = oldConfigPath, oldDataDirectory, oldDryRun })
-	configPath, DataDirectory, dryRun = path, t.TempDir(), false
+	dir := t.TempDir()
+	configPath, DataDirectory, dryRun = filepath.Join(dir, "no-config.yaml"), dir, false
 
-	if err := datasetCmd.RunE(datasetCmd, nil); err != nil {
-		t.Fatal(err)
+	return filepath.Join(dir, datasetFolder+"-stableIDs.txt"), created
+}
+
+// The stable IDs file is mailed to the uploader, so the standalone dataset
+// command must only list the files it adds to the dataset, not PRIVATE,
+// LANDING_PAGE or files that are not ready.
+func TestDatasetCommand(t *testing.T) {
+	files := []models.FileInfo{
+		{InboxPath: "DATASET_TEST/IMAGES/file1.c4gh", Status: "ready", AccessionID: "aa-File-1"},
+		{InboxPath: "DATASET_TEST/IMAGES/file2.c4gh", Status: "verified"},
+		{InboxPath: "DATASET_TEST/PRIVATE/rems.xml.c4gh", Status: "uploaded"},
+		{InboxPath: "DATASET_TEST/PRIVATE/organisation.xml.c4gh", Status: "ready", AccessionID: "aa-File-private"},
+		{InboxPath: "DATASET_TEST/LANDING_PAGE/landing_page.xml.c4gh", Status: "uploaded"},
 	}
 
-	got, err := os.ReadFile(filepath.Join(DataDirectory, datasetFolder+"-stableIDs.txt"))
-	if err != nil {
-		t.Fatal(err)
+	t.Run("lists only the files added to the dataset", func(t *testing.T) {
+		path, created := setupDatasetCommand(t, files)
+		if err := datasetCmd.RunE(datasetCmd, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "aa-File-1 DATASET_TEST/IMAGES/file1.c4gh\n"; string(got) != want {
+			t.Errorf("stable IDs file:\n%s\nwant:\n%s", got, want)
+		}
+		if len(*created) != 1 || !slices.Equal((*created)[0].AccessionIDs, []string{"aa-File-1"}) {
+			t.Errorf("dataset/create payloads %+v, want one with [aa-File-1]", *created)
+		}
+	})
+
+	t.Run("dry run changes nothing", func(t *testing.T) {
+		path, created := setupDatasetCommand(t, files)
+		dryRun = true
+		if err := datasetCmd.RunE(datasetCmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		assertNothingCreated(t, path, *created)
+	})
+
+	t.Run("fails when no file is ready", func(t *testing.T) {
+		path, created := setupDatasetCommand(t, files[1:])
+		if err := datasetCmd.RunE(datasetCmd, nil); err == nil {
+			t.Error("expected an error")
+		}
+		assertNothingCreated(t, path, *created)
+	})
+
+	t.Run("keeps an existing stable IDs file", func(t *testing.T) {
+		path, created := setupDatasetCommand(t, files)
+		const existing = "aa-File-0 DATASET_TEST/IMAGES/file0.c4gh\n"
+		if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := datasetCmd.RunE(datasetCmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != existing {
+			t.Errorf("existing stable IDs file was changed to:\n%s", got)
+		}
+		if len(*created) != 1 {
+			t.Errorf("got %d dataset/create requests, want 1", len(*created))
+		}
+	})
+}
+
+func assertNothingCreated(t *testing.T, stableIDsPath string, created []Payload) {
+	t.Helper()
+	if len(created) != 0 {
+		t.Errorf("unexpected dataset/create requests: %+v", created)
 	}
-	want := "aa-File-1 " + datasetFolder + "/IMAGES/file1.c4gh\n"
-	if string(got) != want {
-		t.Errorf("stable IDs file:\n%s\nwant:\n%s", got, want)
-	}
-	if len(created.AccessionIDs) != 1 || created.AccessionIDs[0] != "aa-File-1" {
-		t.Errorf("dataset created with %v, want [aa-File-1]", created.AccessionIDs)
+	if _, err := os.Stat(stableIDsPath); !os.IsNotExist(err) {
+		t.Errorf("stable IDs file should not exist, stat error: %v", err)
 	}
 }
