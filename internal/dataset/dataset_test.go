@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,6 +157,7 @@ func setupDatasetCommand(t *testing.T, files []models.FileInfo) (stableIDsPath s
 	t.Setenv("USER_ID", "testuser")
 	t.Setenv("JOB_TIMEOUT", "2")
 	t.Setenv("JOB_POLL_RATE", "1")
+	t.Setenv("MAIL_SMTP_PORT", "587")
 
 	oldConfigPath, oldDataDirectory, oldDryRun := configPath, DataDirectory, dryRun
 	t.Cleanup(func() { configPath, DataDirectory, dryRun = oldConfigPath, oldDataDirectory, oldDryRun })
@@ -173,7 +176,7 @@ func TestDatasetCommand(t *testing.T) {
 		{InboxPath: "DATASET_TEST/IMAGES/file2.c4gh", Status: "verified"},
 		{InboxPath: "DATASET_TEST/PRIVATE/rems.xml.c4gh", Status: "uploaded"},
 		{InboxPath: "DATASET_TEST/PRIVATE/organisation.xml.c4gh", Status: "ready", AccessionID: "aa-File-private"},
-		{InboxPath: "DATASET_TEST/LANDING_PAGE/landing_page.xml.c4gh", Status: "uploaded"},
+		{InboxPath: "DATASET_TEST/LANDING_PAGE/landing_page.xml.c4gh", Status: "ready", AccessionID: "aa-File-landing"},
 	}
 
 	t.Run("lists only the files added to the dataset", func(t *testing.T) {
@@ -197,8 +200,12 @@ func TestDatasetCommand(t *testing.T) {
 	t.Run("dry run changes nothing", func(t *testing.T) {
 		path, created := setupDatasetCommand(t, files)
 		dryRun = true
+		logs := captureLog(t)
 		if err := datasetCmd.RunE(datasetCmd, nil); err != nil {
 			t.Fatal(err)
+		}
+		if !strings.Contains(logs.String(), "nr_files=1") {
+			t.Errorf("dry run should report 1 file, log:\n%s", logs)
 		}
 		assertNothingCreated(t, path, *created)
 	})
@@ -211,26 +218,47 @@ func TestDatasetCommand(t *testing.T) {
 		assertNothingCreated(t, path, *created)
 	})
 
-	t.Run("keeps an existing stable IDs file", func(t *testing.T) {
-		path, created := setupDatasetCommand(t, files)
-		const existing = "aa-File-0 DATASET_TEST/IMAGES/file0.c4gh\n"
-		if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := datasetCmd.RunE(datasetCmd, nil); err != nil {
-			t.Fatal(err)
-		}
-		got, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(got) != existing {
-			t.Errorf("existing stable IDs file was changed to:\n%s", got)
-		}
-		if len(*created) != 1 {
-			t.Errorf("got %d dataset/create requests, want 1", len(*created))
-		}
-	})
+	// An existing file is never overwritten, but the user has to be told, also
+	// when every file is already mapped and the API lists none of them.
+	for name, tc := range map[string]struct {
+		files   []models.FileInfo
+		wantErr bool
+	}{
+		"keeps an existing stable IDs file":                       {files: files},
+		"keeps an existing stable IDs file when no file is ready": {files: nil, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := setupDatasetCommand(t, tc.files)
+			const existing = "aa-File-0 DATASET_TEST/IMAGES/file0.c4gh\n"
+			if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			logs := captureLog(t)
+			if err := datasetCmd.RunE(datasetCmd, nil); (err != nil) != tc.wantErr {
+				t.Fatalf("error %v, want error: %v", err, tc.wantErr)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != existing {
+				t.Errorf("existing stable IDs file was changed to:\n%s", got)
+			}
+			if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), path) {
+				t.Errorf("expected a warning about %s, log:\n%s", path, logs)
+			}
+		})
+	}
+}
+
+// captureLog returns a buffer that receives everything logged during the test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	return &buf
 }
 
 func assertNothingCreated(t *testing.T, stableIDsPath string, created []Payload) {

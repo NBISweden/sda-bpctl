@@ -139,11 +139,11 @@ Will create a file called `<DATASET_FOLDER>-fileIDs.txt` in the `--data-director
 ./bpctl dataset [flags]
 ```
 
-The dataset command will retrieve a list of accessionIDs and send a request to the sda api `POST /dataset`
+The dataset command will retrieve a list of accessionIDs and send a request to the sda api `POST /dataset/create`
 
 The files are those under `DATASET_FOLDER` with status `ready`, except files under `PRIVATE` and `LANDING_PAGE`. The command fails if there are none.
 
-It also writes `<DATASET_FOLDER>-stableIDs.txt` in the `--data-directory` directory, with one `<stable ID> <inbox path>` line per file added to the dataset. An existing file is kept as it is and a warning is logged: files that are already part of a dataset are no longer listed by the API, so it can not be rebuilt this way. See [sending the notification mails manually](#sending-the-notification-mails-manually) for how to rebuild it from the database.
+It also writes `<DATASET_FOLDER>-stableIDs.txt` in the `--data-directory` directory, with one `<stable ID> <inbox path>` line per file added to the dataset. An existing file is kept as it is and a warning is logged: files that are already part of a dataset are no longer listed by the API, so it can not be rebuilt this way. A file written by v1.2.0 or older may list `PRIVATE` and `LANDING_PAGE` files, so check it before running `bpctl mail`. See [sending the notification mails manually](#sending-the-notification-mails-manually) for how to rebuild it from the database.
 
 With `--dry-run` it only logs the number of files; no file is written and no dataset is created.
 

@@ -82,6 +82,8 @@ func Run(api *client.Client, datasetFolder string, datasetID string, userID stri
 	}
 
 	if len(files) == 0 {
+		// Also reached when every file is already mapped to the dataset.
+		warnIfStableIDsFileExists(helpers.GetStableIDsPath(DataDirectory, datasetFolder))
 		return fmt.Errorf("no files with status ready in %s, nothing to add to dataset %s", datasetFolder, datasetID)
 	}
 
@@ -170,7 +172,7 @@ func createStableIDsFile(datasetFolder string, files []models.FileInfo) error {
 	if _, err := os.Stat(filePath); err == nil {
 		// Not overwritten: files already mapped to a dataset are no longer
 		// listed by the API, so a re-run would drop them from the list.
-		slog.Warn("stable IDs file already exists and was not updated, it may be outdated or incomplete", "filePath", filePath)
+		warnIfStableIDsFileExists(filePath)
 		return nil
 	} else if !os.IsNotExist(err) {
 		return err
@@ -188,4 +190,10 @@ func createStableIDsFile(datasetFolder string, files []models.FileInfo) error {
 
 	slog.Info("created file with stable ids", "filePath", filePath)
 	return nil
+}
+
+func warnIfStableIDsFileExists(filePath string) {
+	if _, err := os.Stat(filePath); err == nil {
+		slog.Warn("existing stable IDs file was not updated, check it before mailing: it may be incomplete, or list PRIVATE files if written by an older version", "filePath", filePath)
+	}
 }
