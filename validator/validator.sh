@@ -898,8 +898,7 @@ function comparing_files {
         metadata_thumbnail_files=$(xmllint --xpath '/LANDING_PAGE_SET/LANDING_PAGE/SAMPLE_IMAGE_FILES/SAMPLE_IMAGE_FILE/@filename' "$WORKDIR/xml-files/landing_page.xml" | awk -F= '{print $2}' | sed 's/"//g')
         count_metadata_thumbnail_files=$(echo "$metadata_thumbnail_files" | wc -l)
         if [[ "$metadata_thumbnail_files" == "" ]]; then
-            cecho red "ERROR: No filenames found in metadata for thumbnails" | tee -a "$WORKDIR/general_errors.logs"
-            ERROR_STATUS=1
+            cecho yellow "WARNING: No filenames found in metadata for thumbnails" | tee -a "$WORKDIR/general_errors.logs"
         elif [ "$count_inbox_thumbnail_files" -lt "$count_metadata_thumbnail_files" ]; then
             cecho red "ERROR: There are more thumbnail files in metadata than the ones that exist in the inbox (inbox=$count_inbox_thumbnail_files, metadata=$count_metadata_thumbnail_files)" | tee -a "$WORKDIR/general_errors.logs"
             echo "The missing files in the inbox are:"

@@ -5,6 +5,7 @@ The `validator.sh` script can be used for
 - Validating the folder structure of a dataset
 - Validating all the metadata files against the xsd schemas
 - Checking that all the files referenced in the `images.xml` file exist in the inbox
+- Checking that thumbnails listed in the optional `landing_page.xml` exist in the inbox
 - Checking for exta or missing files in the inbox
 - Adding the datset id in the `dataset.xml` file and replacing the original one
 - Moving `PRIVATE` and `LANDING_PAGE` folders in the metadata bucket
